@@ -1,0 +1,49 @@
+{
+  "name": "carta",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cliente de correo autoalojado: PWA, copia local de tus buzones y servidor MCP para agentes.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "carta": "dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && npm run build:web",
+    "build:web": "tsc -p web/tsconfig.json --noEmit && vite build --config web/vite.config.ts",
+    "dev": "tsx src/cli.ts",
+    "dev:web": "vite --config web/vite.config.ts",
+    "start": "node dist/cli.js serve",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p web/tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "better-sqlite3": "^13.2.0",
+    "html-to-text": "^10.0.1",
+    "imapflow": "^2.15.1",
+    "mailparser": "^3.15.6",
+    "nodemailer": "^10.6.8",
+    "openpgp": "^6.3.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@fontsource-variable/atkinson-hyperlegible-next": "^5.3.1",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/html-to-text": "^9.0.4",
+    "@types/mailparser": "^3.9.0",
+    "@types/node": "^22.20.8",
+    "@types/nodemailer": "^8.0.2",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}

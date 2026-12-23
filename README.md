@@ -1,0 +1,336 @@
+<p align="center">
+  <img src="servicio/web/public/icon.svg" alt="" width="96">
+</p>
+
+<h1 align="center">Carta</h1>
+
+<p align="center">
+  <i>Correo Autoalojado con Respuestas y Tareas por Agentes</i>
+</p>
+
+<p align="center">
+  <b>Todas tus cuentas en una bandeja, y Claude con permiso para leer y preparar borradores, nunca para enviar.</b><br>
+  Un cliente de correo autoalojado: una PWA para leer, escribir y enviar desde el ordenador o el móvil, y un servidor MCP para que Claude Code trabaje con los mismos buzones, sin salir de la tailnet ni de la LAN.
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/app-PWA%20instalable-0f6cbd" alt="PWA instalable">
+  <img src="https://img.shields.io/badge/Claude-servidor%20MCP-8a5cc7" alt="Servidor MCP para Claude">
+  <img src="https://img.shields.io/badge/cuentas-IMAP%20%C2%B7%20Gmail%20%C2%B7%20Microsoft%20365-d13438" alt="IMAP, Gmail y Microsoft 365">
+  <img src="https://img.shields.io/badge/autoalojado-solo%20tailnet%20y%20LAN-e0a100" alt="Autoalojado, solo en la tailnet y la LAN">
+</p>
+
+<p align="center">
+  <a href="#qué-hace">Qué hace</a> ·
+  <a href="#claude-y-el-correo">Claude y el correo</a> ·
+  <a href="#cómo-funciona">Cómo funciona</a> ·
+  <a href="#instalación">Instalación</a> ·
+  <a href="#cuentas">Cuentas</a> ·
+  <a href="#desarrollo">Desarrollo</a> ·
+  <a href="#seguridad">Seguridad</a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/capturas/escritorio-oscuro.png">
+    <img src="docs/capturas/escritorio-claro.png" alt="En el escritorio: la barra lateral con todas las cuentas, la lista de conversaciones agrupadas por fecha y un hilo abierto con sus adjuntos y los botones de twb" width="100%">
+  </picture>
+</p>
+
+<table>
+  <tr>
+    <td width="300" align="center">
+      <img src="docs/capturas/movil.png" alt="En el móvil: la bandeja de entrada unificada, con una conversación fijada, los correos sin leer resaltados y el botón de escribir" width="280">
+    </td>
+    <td>
+      <h3>Y en el móvil, la misma bandeja</h3>
+      <p>👆 <b>Gestos</b>: deslizas una conversación a cada lado para archivar, eliminar, fijar, marcar o dar por leída. Eliges cuál en Ajustes.</p>
+      <p>🎨 <b>Un color por cuenta</b>: el aro del remitente dice a qué buzón ha llegado.</p>
+      <p>📌 <b>Lo importante, arriba</b>: las conversaciones fijadas no se mueven de su sitio.</p>
+      <p>⚡ <b>Un toque y a twb</b>: «Resúmemelo» lanza a Claude Code con ese correo.</p>
+      <p>🔕 <b>Sin notificaciones</b>, a propósito: el correo se mira cuando se quiere mirar.</p>
+    </td>
+  </tr>
+</table>
+
+<p align="center"><sub>Las personas, las direcciones y los correos de las capturas son inventados.</sub></p>
+
+## Qué hace
+
+### 📥 Leer
+
+- **Bandeja unificada** de todas las cuentas, y cada cuenta con sus carpetas y etiquetas.
+- **Conversaciones** agrupadas por fecha, que se despliegan en la propia lista, con tus respuestas dentro del hilo.
+- **Búsqueda instantánea** sobre la copia local, con `de:`, `para:`, `asunto:` y `tiene:adjuntos`.
+- **Al momento**: el servidor vigila cada bandeja de entrada y la lista se refresca sola, sin recargar.
+- **Imágenes de fuera bloqueadas** hasta que las pides: una vez, siempre para ese remitente o para todo su dominio.
+- **Correo no deseado** con memoria: al marcar un correo, los siguientes de ese remitente van a su sitio.
+- **Deshacer** al archivar, eliminar o marcar como no deseado. También se puede imprimir, y ver o descargar el `.eml`.
+
+### ✍️ Escribir
+
+- **Responder, reenviar y retomar borradores**, con la cita al estilo de Outlook y adjuntos.
+- **Firma HTML por cuenta**, una para correos nuevos y otra para respuestas, con sus imágenes incrustadas.
+- **Borradores en el servidor**: se guardan solos mientras escribes y aparecen también en Outlook.
+- **Unos segundos para arrepentirte**: el envío espera 10 segundos (configurable) y se puede deshacer.
+- **Autocompletar direcciones** con la gente con la que ya te escribes.
+- **OpenPGP opcional**: firmar, cifrar, verificar y descifrar, con búsqueda de claves por WKD y keys.openpgp.org.
+
+### 🎛️ A tu gusto
+
+Tema claro, oscuro o el del sistema, cuatro paletas y gestos distintos en cada dispositivo. Las cuentas, las firmas y todo lo demás se configuran desde los ajustes de la app.
+
+## Claude y el correo
+
+> [!IMPORTANT]
+> **Claude nunca envía.** El servidor MCP no tiene herramienta de envío, y su token no abre la API de la app. Claude deja un borrador; enviarlo es un botón que pulsas tú.
+
+### Desde Claude Code
+
+El servidor MCP va por HTTP en `/mcp`, con su propio token:
+
+```bash
+claude mcp add --scope user --transport http carta \
+  https://carta.example.com/mcp \
+  --header "Authorization: Bearer <MAIL_MCP_TOKEN>"
+```
+
+Después basta con pedírselo: «¿qué tengo sin leer de hoy?», «resúmeme este hilo», «prepárale una respuesta a Marta».
+
+| Herramienta | Para qué |
+| --- | --- |
+| `list_accounts` | Las cuentas disponibles |
+| `list_folders` | Las carpetas de una cuenta |
+| `search_messages` | Buscar en una cuenta o en todas |
+| `get_message` | Leer un correo, sin marcarlo como leído |
+| `get_thread` | Los correos de su hilo |
+| `get_attachment` | Bajar un adjunto |
+| `prepare_attachment_upload` | Subir un fichero para adjuntarlo, sin que su contenido pase por el modelo |
+| `save_draft` | Guardar un borrador con la firma de la cuenta, en su hilo si es una respuesta |
+
+El MCP consulta los buzones en directo, así que llega a todo el historial y no solo a los últimos 90 días.
+
+### Desde un correo, con twb
+
+**«Abrir en twb»** lanza una sesión de Claude Code o Antigravity en [twb](https://github.com/SantiagoSchez/tmux-web-bridge) con el correo que estás leyendo: eliges máquina, carpeta, prompt y si va a la cola o empieza ya.
+
+Los **botones de twb** hacen lo mismo con un solo toque. Se crean en Ajustes › twb, cada uno con su nombre, su prompt y su destino. Para conectarlo, sigue [estos pasos](#5-conecta-twb-opcional).
+
+## Cómo funciona
+
+```mermaid
+flowchart LR
+  P["📱 PWA<br/>móvil y ordenador"] -- "HTTPS + SSE<br/>sesión propia" --> S["Servicio<br/>Node · TypeScript<br/>:8080"]
+  C["🤖 Claude Code"] -- "MCP por HTTP<br/>token propio" --> S
+  S <--> D[("Copia local<br/>SQLite · 90 días")]
+  S -- "IMAP: leer, borradores" --> M["Gmail · Exchange<br/>Microsoft 365"]
+  S -- "SMTP: enviar,<br/>solo desde la PWA" --> M
+  S -- "tareas" --> T["twb"]
+```
+
+- **La PWA lee de una copia local** de los últimos 90 días. Los adjuntos se piden al servidor de correo al abrirlos.
+- **La copia se actualiza** cada 5 minutos, y al momento cuando IMAP IDLE avisa de un cambio en la bandeja de entrada.
+- **El servidor de correo manda**: leer, mover o borrar se aplica allí, así que Outlook y el móvil ven lo mismo. La copia se puede borrar y se vuelve a bajar sola.
+
+| Carpeta | Contenido |
+| --- | --- |
+| [`servicio/src/`](servicio/src) | El servicio: API, MCP, sincronización, envío, firmas y PGP |
+| [`servicio/web/`](servicio/web) | La PWA (React y Vite) |
+| [`servicio/test/`](servicio/test) | Tests (Vitest) |
+| [`servicio/scripts/`](servicio/scripts) | Prueba de humo del MCP, sincronización a mano e iconos |
+| [`scripts/`](scripts) | Publicar una versión y desplegar una rama para probarla |
+
+<details>
+<summary>Decisiones de diseño, y por qué</summary>
+
+- **Copia local para la PWA, buzón en directo para Claude.** A la lista y a la búsqueda les hace falta ser instantáneas; a Claude, llegar a todo el historial.
+- **En Gmail se sincroniza «Todos» con sus etiquetas**, no cada carpeta: cada etiqueta es una carpeta IMAP y los correos saldrían repetidos.
+- **Las carpetas especiales se buscan por su atributo `SPECIAL-USE`** y no por su nombre, que cambia en cada servidor. Si el servidor marca mal la de archivo, se elige a mano en los ajustes de la cuenta.
+- **La copia en Enviados se aprende por cuenta.** Gmail la guarda solo; en las demás se mira tras el primer envío y, si no está, la deja el servicio.
+- **El editor y los correos van en iframes sin scripts**, para que los estilos de un correo no toquen la app.
+- **Los borradores se escriben en Aptos 12 pt**, la fuente de Outlook: sin ella, Outlook los enseña en Times New Roman.
+- **Sin calendario**: sigue en Outlook.
+
+</details>
+
+## Instalación
+
+Hace falta un servidor con Docker, un dominio y un proxy con HTTPS. Sin HTTPS no se puede iniciar sesión ni instalar la app en el móvil.
+
+> [!WARNING]
+> Este servicio guarda las llaves de tus buzones. Publícalo solo en tu red o en una VPN como Tailscale, no en internet.
+
+### 1. Arranca el servicio
+
+```bash
+git clone https://github.com/SantiagoSchez/carta.git
+cd carta/servicio
+cp .env.example .env
+```
+
+Rellena `.env` con tu dirección (`MAIL_PUBLIC_URL`) y dos tokens distintos, cada uno de `openssl rand -hex 32`. Después:
+
+```bash
+docker compose up -d --build
+curl http://127.0.0.1:8080/health   # {"ok":true}
+```
+
+### 2. Pon el proxy delante
+
+El servicio solo escucha en `127.0.0.1:8080`. Con [Caddy](https://caddyserver.com) en la misma máquina bastan estas líneas:
+
+```caddyfile
+carta.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+Si el dominio no se ve desde internet, Caddy necesita validar el certificado [por DNS](https://caddyserver.com/docs/automatic-https#dns-challenge).
+
+<details>
+<summary>Con nginx</summary>
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name carta.example.com;
+    ssl_certificate     /ruta/fullchain.pem;
+    ssl_certificate_key /ruta/privkey.pem;
+
+    client_max_body_size 30m;        # adjuntos
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Connection "";
+        proxy_read_timeout 1h;       # avisos en directo y MCP
+    }
+}
+```
+
+</details>
+
+### 3. Fija la contraseña
+
+Con el token de administración y 12 caracteres como mínimo. Después se cambia en Ajustes › Acceso.
+
+```bash
+curl -X PUT http://127.0.0.1:8080/api/auth/password \
+  -H "Authorization: Bearer <MAIL_ADMIN_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"password": "<contraseña>"}'
+```
+
+### 4. Entra y conecta tus cuentas
+
+Abre tu dirección, inicia sesión y añade las [cuentas](#cuentas) en Ajustes. La primera sincronización baja los últimos 90 días y puede tardar unos minutos. En el móvil, «Añadir a pantalla de inicio» la instala como app.
+
+Para que Claude use el correo, [conecta el MCP](#desde-claude-code).
+
+### 5. Conecta twb (opcional)
+
+Solo si usas [twb](https://github.com/SantiagoSchez/tmux-web-bridge) 1.51 o posterior (1.52 para lanzar tareas en una carpeta temporal). Sin él, «Abrir en twb» no sale y lo demás funciona igual.
+
+1. Pon la dirección de tu twb en `MAIL_TWB_URL`, en `.env`, y ejecuta `docker compose up -d`. El servidor del correo tiene que poder llegar a ella.
+2. En twb, crea un token de **lectura y escritura** en Ajustes › Tokens de acceso. Se enseña una sola vez.
+3. En el correo, pégalo en Ajustes › twb. Se comprueba al guardarlo.
+4. [Añade el MCP](#desde-claude-code) en cada máquina de twb donde vayas a lanzar tareas: twb solo recibe la dirección del correo, y el agente lo lee con el MCP.
+5. Si quieres, crea tus botones en Ajustes › twb.
+
+### Actualizar y hacer copias
+
+Cada versión se publica como [release](https://github.com/SantiagoSchez/carta/releases). Una vez al día, el servidor consulta la última en GitHub (solo hace esa petición, no envía ningún dato) y, si es más nueva que la suya, la app lo avisa con una franja arriba. Al cerrarla, no vuelve hasta la siguiente versión. Se desactiva en Ajustes › Acerca de. Si tu servidor filtra las salidas, necesita llegar a `api.github.com`.
+
+Para actualizar, en `carta/servicio`:
+
+```bash
+git fetch --tags && git checkout vX.Y.Z
+docker compose up -d --build
+```
+
+Solo hace falta copiar el volumen `carta_data`: cuentas, firmas, claves PGP, preferencias y secretos. La copia contiene contraseñas, así que guárdala cifrada. El otro volumen, `carta_cache`, se vuelve a bajar solo.
+
+<details>
+<summary>Variables de entorno</summary>
+
+Con Docker se ponen en `.env`. Las carpetas y el puerto interno ya los fija la imagen.
+
+| Variable | Para qué | Por defecto |
+| --- | --- | --- |
+| `MAIL_PUBLIC_URL` | Dirección pública, para los enlaces que se dan a Claude y a twb | `http://127.0.0.1:8080` |
+| `MAIL_MCP_TOKEN` | Token del MCP; sin él, `/mcp` queda cerrado | — |
+| `MAIL_ADMIN_TOKEN` | Token de la API de administración | — |
+| `MAIL_PORT` | Puerto en tu servidor (solo con Docker) | `8080` |
+| `MAIL_BIND` | Dirección de tu servidor en la que escucha (solo con Docker) | `127.0.0.1` |
+| `MAIL_DATA_VOLUME`, `MAIL_CACHE_VOLUME` | Carpetas del servidor en lugar de los volúmenes (solo con Docker) | `data`, `cache` |
+| `MAIL_TWB_URL` | Dirección de tu twb, si lo usas | Ninguna |
+| `MAIL_DATA_DIR` | Lo que no se puede reconstruir | `~/.local/share/carta` |
+| `MAIL_CACHE_DIR` | Lo que se puede volver a bajar | `cache/`, dentro del anterior |
+| `MAIL_HTTP_HOST`, `MAIL_HTTP_PORT` | Dónde escucha | `127.0.0.1`, `8080` |
+
+</details>
+
+## Cuentas
+
+Se conectan en **Ajustes › Cuentas**, con una prueba de conexión.
+
+| Tipo | Cómo entra |
+| --- | --- |
+| **Gmail** | Contraseña de aplicación (necesita la verificación en dos pasos) |
+| **IMAP y SMTP**, como el Exchange de OVH | Usuario y contraseña |
+| **Microsoft 365**, como el de una universidad o una empresa | OAuth, con «Iniciar sesión en Microsoft» |
+
+<details>
+<summary>Conectar una cuenta de Microsoft 365</summary>
+
+1. Inicia sesión en la pestaña que se abre. Acaba en `https://localhost/?code=…`, una página que no carga: es lo esperado.
+2. Copia esa dirección y pégala en la app, que la canjea por la sesión.
+
+Si la organización obliga a volver a iniciar sesión, se repite lo mismo.
+
+Se usa el ID de cliente público de Thunderbird en lugar de registrar una app propia en Entra. Por eso la dirección de vuelta es `https://localhost`, y por eso no hay acceso al directorio de la organización: las direcciones se autocompletan solo con la copia local. El código de dispositivo no se usa, porque algunas organizaciones lo bloquean con su acceso condicional.
+
+</details>
+
+## Desarrollo
+
+Hace falta Node 22 o posterior.
+
+```bash
+cd servicio
+npm ci
+npm run dev -- admin-token                # genera el token para fijar la contraseña
+MAIL_HTTP_PORT=8787 npm run dev -- serve  # el servicio
+npm run dev:web                           # en otra terminal, la PWA en http://localhost:5173
+```
+
+| Orden | Qué hace |
+| --- | --- |
+| `npm test` | Los tests |
+| `npm run typecheck` | Comprueba los tipos del servicio y de la PWA |
+| `npm run build` | Compila los dos |
+| `npm run dev -- check <cuenta>` | Entra por IMAP y lista carpetas y últimos correos |
+| `npm run dev` | Sin más, enseña el resto de órdenes |
+
+Las rutas de la API están documentadas en las cabeceras de [`http.ts`](servicio/src/http.ts) y [`pwa.ts`](servicio/src/pwa.ts), y el formato de las cuentas, en [`accounts.example.json`](servicio/accounts.example.json).
+
+### Versiones y despliegue
+
+La versión está en [`servicio/package.json`](servicio/package.json) y los cambios, en [`CHANGELOG.md`](CHANGELOG.md).
+
+| Orden | Qué hace |
+| --- | --- |
+| `scripts/release.sh X.Y.Z` | Cierra la sección «Sin publicar» del changelog, sube el commit y el tag `vX.Y.Z` y despliega esa versión. El tag publica la release en GitHub |
+| `scripts/deploy.sh [rama o tag]` | Despliega una rama ya subida, para probarla sin publicar una versión, o vuelve a un tag |
+
+Las dos mueven la rama `deploy`, que es la que puede seguir un servidor que se despliegue solo: reconstruye con `DEPLOY_COMMIT` y, si ese commit no es el de un tag, `DEPLOY_BRANCH`, y comprueba `/api/version`. La app enseña la rama al pie de la barra lateral. Un push a `main` no despliega nada.
+
+## Seguridad
+
+- **Pensado para no exponerse a internet**: se llega por la tailnet o la LAN. Fuera de casa, el móvil necesita Tailscale.
+- **Login propio** aun así: sesiones de 90 días con cookie `HttpOnly`, `Secure` y `SameSite=Strict`, y bloqueo de 15 minutos tras 5 intentos fallidos.
+- **Tokens separados**: el del MCP no abre la API ni el envío, y el de administración no abre el MCP.
+- **Los secretos** de las cuentas viven en `secrets.json`, con permisos `0600`, y no vuelven al navegador. Ninguno va en el repositorio.
+- **El HTML de los correos** se muestra aislado y sin scripts.
+- **El correo no se guarda en el dispositivo**: la PWA lo pide al servidor cada vez.

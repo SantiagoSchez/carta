@@ -1,0 +1,30 @@
+# Para instalar Carta en tu propio servidor (ver «Instalación» en README.md):
+#
+#   cp .env.example .env      y rellénalo
+#   docker compose up -d --build
+name: carta
+
+services:
+  mail:
+    build: .
+    restart: unless-stopped
+    ports:
+      # Por defecto, solo en esta máquina: delante va un proxy con HTTPS.
+      - "${MAIL_BIND:-127.0.0.1}:${MAIL_PORT:-8080}:8080"
+    environment:
+      MAIL_PUBLIC_URL: ${MAIL_PUBLIC_URL:?pon en .env la dirección con la que se abre la app}
+      MAIL_MCP_TOKEN: ${MAIL_MCP_TOKEN:?genera un token en .env}
+      MAIL_ADMIN_TOKEN: ${MAIL_ADMIN_TOKEN:?genera un token en .env}
+      MAIL_TWB_URL: ${MAIL_TWB_URL:-http://twb.invalid}
+      # Los pone el despliegue automático, si lo hay; la rama, solo cuando no es una release.
+      DEPLOY_COMMIT: ${DEPLOY_COMMIT:-desconocido}
+      DEPLOY_BRANCH: ${DEPLOY_BRANCH:-}
+    volumes:
+      # Cuentas, firmas, claves PGP, preferencias y secretos: haz copia de seguridad de este.
+      - ${MAIL_DATA_VOLUME:-data}:/data
+      # Copia local de los buzones: se vuelve a bajar sola.
+      - ${MAIL_CACHE_VOLUME:-cache}:/cache
+
+volumes:
+  data:
+  cache:

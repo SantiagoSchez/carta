@@ -1,0 +1,30 @@
+{
+  "accounts": [
+    {
+      "id": "gmail",
+      "address": "usuario@gmail.com",
+      "fromName": "Alex Romero",
+      "gmail": true,
+      "imap": { "host": "imap.gmail.com", "port": 993 },
+      "smtp": { "host": "smtp.gmail.com", "port": 465, "secure": true },
+      "auth": { "type": "password" }
+    },
+    {
+      "id": "estudio",
+      "address": "usuario@estudio.example",
+      "fromName": "Alex Romero",
+      "imap": { "host": "exN.mail.ovh.net", "port": 993 },
+      "smtp": { "host": "exN.mail.ovh.net", "port": 587 },
+      "auth": { "type": "password" }
+    },
+    {
+      "id": "uni",
+      "address": "Alex.Romero@universidad.example",
+      "fromName": "Alex Romero",
+      "imap": { "host": "outlook.office365.com", "port": 993 },
+      "smtp": { "host": "smtp.office365.com", "port": 587 },
+      "auth": { "type": "microsoft-oauth" }
+    }
+  ],
+  "http": { "host": "127.0.0.1", "port": 8080 }
+}

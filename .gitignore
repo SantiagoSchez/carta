@@ -1,0 +1,14 @@
+# Dependencias
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+
+# Entorno y secretos
+.env
+.env.*
+!.env.example
+
+# Artefactos de build
+dist/
+build/

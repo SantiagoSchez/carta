@@ -1,0 +1,677 @@
+// Escribir un correo: nuevo, respuesta, respuesta a todos, reenvío o un borrador que se retoma (también los de
+// Claude). Ocupa el sitio del lector. Lo escrito se guarda solo en Borradores del servidor (y se ve en Outlook) a
+// los pocos segundos de dejar de escribir y al cerrar. Enviar lo pasa a la bandeja de salida de Shell, que espera
+// unos segundos por si se deshace.
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, type MailboxAccount, type PgpRecipientCheck } from "./api";
+import { AddressField, splitAddress, validAddress } from "./AddressField";
+import { Editor, type EditorHandle } from "./Editor";
+import { accountColor, bytes } from "./format";
+import { Icon, type IconName } from "./Icon";
+import { accountLabel } from "./names";
+
+// Las fuentes que ofrece Outlook y se ven en casi cualquier equipo; Aptos, con sus nombres alternativos.
+const FONTS: [string, string][] = [
+  ["Aptos", "Aptos, Aptos_EmbeddedFont, Aptos_MSFontService, Calibri, Helvetica, sans-serif"],
+  ["Calibri", "Calibri, Helvetica, sans-serif"],
+  ["Arial", "Arial, Helvetica, sans-serif"],
+  ["Verdana", "Verdana, Geneva, sans-serif"],
+  ["Tahoma", "Tahoma, Verdana, sans-serif"],
+  ["Trebuchet MS", "'Trebuchet MS', Helvetica, sans-serif"],
+  ["Georgia", "Georgia, serif"],
+  ["Times New Roman", "'Times New Roman', Times, serif"],
+  ["Courier New", "'Courier New', Courier, monospace"],
+];
+
+export type ComposeMode = "new" | "reply" | "replyall" | "forward" | "draft";
+export type AttachmentRef = { upload: string } | { message: string; part: string };
+
+export interface ComposeStart {
+  account: string;
+  font: { family: string; size: string };
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  html: string;
+  attachments: { ref: AttachmentRef; filename: string; size: number; contentType: string }[];
+  replyTo?: string;
+  forwardOf?: string;
+  thread?: { inReplyTo: string | null; references: string | null };
+  replaces?: { id: string | null; messageId: string | null };
+  /** Imágenes de las firmas enlazadas por URL: el editor las deja cargar (y nada más de fuera). */
+  signatureImages?: string[];
+  /** Estado PGP de la cuenta. */
+  pgp?: { available: boolean; signByDefault: boolean; fingerprint?: string };
+  /** Opciones PGP elegidas (conservadas al deshacer un envío). */
+  pgpChoice?: { sign: boolean; encrypt: boolean };
+}
+
+export interface Outgoing {
+  account: string;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  html: string;
+  replyTo?: string;
+  forwardOf?: string;
+  thread?: { inReplyTo: string | null; references: string | null };
+  attachments: AttachmentRef[];
+  replaces?: { id: string | null; messageId: string | null };
+  pgp?: { sign?: boolean; encrypt?: boolean };
+}
+
+/** Lo que hace falta para volver a abrir el editor tal cual (al deshacer un envío o si falla). */
+export interface ComposeSnapshot {
+  spec: string;
+  start: ComposeStart;
+}
+
+/** «new», «reply:<id>», «replyall:<id>», «forward:<id>», «draft:<id>». */
+export function parseSpec(spec: string): { mode: ComposeMode; id?: string } {
+  const [mode, ...rest] = spec.split(":");
+  return { mode: (["new", "reply", "replyall", "forward", "draft"].includes(mode!) ? mode : "new") as ComposeMode, id: rest.join(":") || undefined };
+}
+
+interface Attachment {
+  key: string;
+  ref: AttachmentRef | null;
+  filename: string;
+  size: number;
+  error?: string;
+}
+
+const MAX_TOTAL = 25 * 1024 * 1024;
+const AUTOSAVE_MS = 6000;
+let keys = 0;
+
+async function upload(file: File): Promise<AttachmentRef> {
+  const res = await fetch(`/api/uploads?filename=${encodeURIComponent(file.name)}`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "X-Mail-Client": "pwa", "Content-Type": "application/octet-stream" },
+    body: file,
+  });
+  const data = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
+  if (!res.ok || !data.id) throw new Error(data.error ?? `Error ${res.status}`);
+  return { upload: data.id };
+}
+
+const TITLES: Record<ComposeMode, string> = { new: "Correo nuevo", reply: "Responder", replyall: "Responder a todos", forward: "Reenviar", draft: "Borrador" };
+
+interface Props {
+  spec: string;
+  defaultAccount?: string;
+  accounts: MailboxAccount[];
+  restore: ComposeSnapshot | null;
+  onClose: (message?: string) => void;
+  onSend: (payload: Outgoing, snapshot: ComposeSnapshot) => void;
+  onDraftSaved?: (draftId: string) => void;
+  say: (text: string, error?: boolean) => void;
+}
+
+export function Composer(props: Props) {
+  const { spec, defaultAccount, restore } = props;
+  const [start, setStart] = useState<ComposeStart | null>(restore?.spec === spec ? restore.start : null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (restore?.spec === spec) return;
+    const { mode, id } = parseSpec(spec);
+    const q = new URLSearchParams({ mode, ...(id ? { id } : {}), ...(mode === "new" && defaultAccount ? { account: defaultAccount } : {}) });
+    let cancelled = false;
+    api<ComposeStart>(`/api/compose?${q}`).then(
+      (s) => !cancelled && setStart(s),
+      (e: Error) => !cancelled && setError(e.message),
+    );
+    return () => {
+      cancelled = true;
+    };
+    // Solo se pide al montar cada sesión de redacción (Shell cambia la key cuando se abre otra).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  if (error)
+    return (
+      <section className="reader-pane composer" aria-label="Escribir">
+        <div className="reader-toolbar">
+          <button className="tool" onClick={() => props.onClose()}>
+            <Icon name="back" />
+            <span>Volver</span>
+          </button>
+        </div>
+        <p className="reader-note error">No se puede abrir el editor: {error}</p>
+      </section>
+    );
+  if (!start)
+    return (
+      <section className="reader-pane composer" aria-label="Escribir">
+        <p className="reader-note">Preparando…</p>
+      </section>
+    );
+  return <ComposerForm {...props} start={start} />;
+}
+
+function ComposerForm({ spec, accounts, start, onClose, onSend, onDraftSaved, say }: Props & { start: ComposeStart }) {
+  const { mode } = parseSpec(spec);
+  const [account, setAccount] = useState(start.account);
+  const [to, setTo] = useState(start.to);
+  const [cc, setCc] = useState(start.cc);
+  const [bcc, setBcc] = useState(start.bcc);
+  const [showCc, setShowCc] = useState(start.cc.length > 0);
+  const [showBcc, setShowBcc] = useState(start.bcc.length > 0);
+  const [subject, setSubject] = useState(start.subject);
+  const [files, setFiles] = useState<Attachment[]>(() => start.attachments.map((a) => ({ key: `a${keys++}`, ref: a.ref, filename: a.filename, size: a.size })));
+  const [pgpInfo, setPgpInfo] = useState(() => start.pgp ?? { available: false, signByDefault: false });
+  const [pgpSign, setPgpSign] = useState(() => start.pgpChoice?.sign ?? (!!start.pgp?.available && !!start.pgp?.signByDefault));
+  const [pgpEncrypt, setPgpEncrypt] = useState(() => start.pgpChoice?.encrypt ?? false);
+  const [keyCheck, setKeyCheck] = useState<PgpRecipientCheck | null>(null);
+  const [checkingKeys, setCheckingKeys] = useState(false);
+  const [status, setStatus] = useState<string>("");
+  const editor = useRef<EditorHandle>(null);
+  const subjectInput = useRef<HTMLInputElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  // Lo último de todo, para los temporizadores y el desmontaje (al desmontar, editor.current ya es null).
+  const latest = useRef({ account, to, cc, bcc, subject, files, pgpSign, pgpEncrypt });
+  latest.current = { account, to, cc, bcc, subject, files, pgpSign, pgpEncrypt };
+  const latestHtml = useRef(start.html);
+  const draft = useRef(start.replaces ?? null);
+  const dirty = useRef(false);
+  const changes = useRef(0);
+  const saving = useRef<Promise<void> | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const closed = useRef(false);
+  const unmounted = useRef(false);
+
+  const payload = useCallback((): Outgoing => {
+    const l = latest.current;
+    return {
+      account: l.account,
+      to: l.to,
+      cc: l.cc,
+      bcc: l.bcc,
+      subject: l.subject,
+      html: editor.current?.html() ?? latestHtml.current,
+      ...(start.replyTo ? { replyTo: start.replyTo } : {}),
+      ...(start.forwardOf ? { forwardOf: start.forwardOf } : {}),
+      ...(start.thread ? { thread: start.thread } : {}),
+      attachments: l.files.flatMap((f) => (f.ref ? [f.ref] : [])),
+      ...(draft.current ? { replaces: draft.current } : {}),
+      ...(l.pgpSign || l.pgpEncrypt ? { pgp: { sign: l.pgpSign, encrypt: l.pgpEncrypt } } : {}),
+    };
+  }, [start]);
+
+  const save = useCallback(
+    async (fromUnmount = false): Promise<void> => {
+      if (latest.current.pgpEncrypt) return;
+      // Foto de lo escrito antes de esperar un guardado anterior: al desmontar el iframe ya no existe.
+      const snap = { ...latest.current, html: editor.current?.html() ?? latestHtml.current };
+      if (saving.current) await saving.current.catch(() => undefined);
+      if (!dirty.current) return;
+      const seq = changes.current;
+      if (!unmounted.current) setStatus("Guardando…");
+      const body: Outgoing = {
+        account: snap.account,
+        to: snap.to,
+        cc: snap.cc,
+        bcc: snap.bcc,
+        subject: snap.subject,
+        html: snap.html,
+        ...(start.replyTo ? { replyTo: start.replyTo } : {}),
+        ...(start.forwardOf ? { forwardOf: start.forwardOf } : {}),
+        ...(start.thread ? { thread: start.thread } : {}),
+        attachments: snap.files.flatMap((f) => (f.ref ? [f.ref] : [])),
+        ...(draft.current ? { replaces: draft.current } : {}),
+        ...(snap.pgpSign || snap.pgpEncrypt ? { pgp: { sign: snap.pgpSign, encrypt: snap.pgpEncrypt } } : {}),
+      };
+      const job = api<{ draftId: string | null; messageId: string }>("/api/compose/draft", { method: "POST", body }).then((r) => {
+        draft.current = { id: r.draftId, messageId: r.messageId };
+        if (changes.current === seq) dirty.current = false;
+        if (!unmounted.current) {
+          setStatus(`Borrador guardado a las ${new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}`);
+          if (r.draftId && !closed.current) onDraftSaved?.(r.draftId);
+        }
+      });
+      saving.current = job;
+      try {
+        await job;
+      } catch (e) {
+        if (!unmounted.current) setStatus("No se ha podido guardar el borrador");
+        else if (fromUnmount) say(`No se ha podido guardar el borrador: ${(e as Error).message}`, true);
+        throw e;
+      } finally {
+        if (saving.current === job) saving.current = null;
+      }
+    },
+    [start, onDraftSaved, say],
+  );
+
+  const changed = useCallback(() => {
+    if (closed.current) return;
+    dirty.current = true;
+    changes.current++;
+    clearTimeout(timer.current);
+    if (latest.current.pgpEncrypt) return;
+    timer.current = window.setTimeout(() => void save().catch(() => undefined), AUTOSAVE_MS);
+  }, [save]);
+
+  const onEditorChange = useCallback(
+    (html: string) => {
+      latestHtml.current = html;
+      changed();
+    },
+    [changed],
+  );
+
+  const checkRecipientKeys = useCallback(async (recipients: string[]) => {
+    const valid = recipients.filter(validAddress).map((a) => splitAddress(a).address.toLowerCase());
+    const unique = [...new Set(valid)];
+    if (!unique.length) {
+      setKeyCheck(null);
+      setCheckingKeys(false);
+      return null;
+    }
+    setCheckingKeys(true);
+    try {
+      const r = await api<PgpRecipientCheck>("/api/pgp/check", { method: "POST", body: { recipients: unique, lookup: true } });
+      setKeyCheck(r);
+      return r;
+    } catch {
+      return null;
+    } finally {
+      setCheckingKeys(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!pgpEncrypt) {
+      setKeyCheck(null);
+      setCheckingKeys(false);
+      return;
+    }
+    clearTimeout(timer.current);
+    const list = [...to, ...cc];
+    const t = window.setTimeout(() => void checkRecipientKeys(list), 350);
+    return () => clearTimeout(t);
+  }, [pgpEncrypt, to, cc, checkRecipientKeys]);
+
+  // Si se va a otro sitio sin cerrar (otro correo de la lista, otra carpeta), lo escrito se guarda igual (salvo si va cifrado).
+  useEffect(
+    () => () => {
+      unmounted.current = true;
+      clearTimeout(timer.current);
+      if (!closed.current && dirty.current && !latest.current.pgpEncrypt) void save(true).catch(() => undefined);
+    },
+    [save],
+  );
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => {
+      if (dirty.current && !closed.current) e.preventDefault();
+    };
+    addEventListener("beforeunload", warn);
+    return () => removeEventListener("beforeunload", warn);
+  }, []);
+
+  // Tras pintar el editor, el cursor va a Para si está vacío y, si no, al cuerpo.
+  useEffect(() => {
+    if (to.length) setTimeout(() => editor.current?.focus(), 50);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const set =
+    <T,>(setter: (v: T) => void) =>
+    (v: T) => {
+      setter(v);
+      changed();
+    };
+
+  async function addFiles(list: File[]) {
+    const total = latest.current.files.reduce((n, f) => n + f.size, 0) + list.reduce((n, f) => n + f.size, 0);
+    if (total > MAX_TOTAL) {
+      say("Los adjuntos pasan de 25 MB, el máximo de un correo", true);
+      return;
+    }
+    const fresh = list.map((f) => ({ key: `a${keys++}`, ref: null, filename: f.name, size: f.size, file: f }));
+    setFiles((prev) => [...prev, ...fresh.map(({ file: _f, ...a }) => a)]);
+    await Promise.all(
+      fresh.map(async (f) => {
+        try {
+          const ref = await upload(f.file);
+          setFiles((prev) => prev.map((x) => (x.key === f.key ? { ...x, ref } : x)));
+          changed();
+        } catch (e) {
+          setFiles((prev) => prev.map((x) => (x.key === f.key ? { ...x, error: (e as Error).message } : x)));
+        }
+      }),
+    );
+  }
+
+  async function changeAccount(id: string) {
+    setAccount(id);
+    changed();
+    try {
+      const fresh = await api<ComposeStart>(`/api/compose?mode=new&account=${encodeURIComponent(id)}`);
+      editor.current?.replaceSignature(fresh.html);
+      const info = fresh.pgp ?? { available: false, signByDefault: false };
+      setPgpInfo(info);
+      setPgpSign(info.available && info.signByDefault);
+    } catch {
+      // Sin firma nueva se queda la que había.
+    }
+  }
+
+  async function send() {
+    const l = latest.current;
+    if (l.files.some((f) => !f.ref && !f.error)) return say("Espera a que terminen de subir los adjuntos", true);
+    if (l.files.some((f) => f.error)) return say("Quita los adjuntos que no se han podido subir", true);
+    const all = [...l.to, ...l.cc, ...l.bcc];
+    if (!all.length) return say("Falta a quién enviarlo", true);
+    const bad = all.find((a) => !validAddress(a));
+    if (bad) return say(`«${splitAddress(bad).address}» no es una dirección de correo`, true);
+    if (l.pgpSign && !pgpInfo.available) return say("Esta cuenta no tiene clave PGP: configúrala en Ajustes › PGP", true);
+    if (l.pgpEncrypt) {
+      if (l.bcc.length > 0) return say("No se puede cifrar un correo con CCO (delataría al destinatario oculto)", true);
+      const res = await checkRecipientKeys([...l.to, ...l.cc]);
+      if (!res) return say("No se han podido comprobar las claves públicas de los destinatarios", true);
+      if (res.missing.length) return say(`Falta clave pública PGP de: ${res.missing.join(", ")}`, true);
+    }
+    if (!l.subject.trim() && !confirm("¿Enviar sin asunto?")) return;
+    clearTimeout(timer.current);
+    if (saving.current) await saving.current.catch(() => undefined);
+    closed.current = true;
+    const body = payload();
+    onSend(body, {
+      spec,
+      start: {
+        ...start,
+        account: l.account,
+        to: l.to,
+        cc: l.cc,
+        bcc: l.bcc,
+        subject: l.subject,
+        html: body.html,
+        attachments: l.files.flatMap((f) => (f.ref ? [{ ref: f.ref, filename: f.filename, size: f.size, contentType: "" }] : [])),
+        replaces: draft.current ?? undefined,
+        pgp: pgpInfo,
+        pgpChoice: { sign: l.pgpSign, encrypt: l.pgpEncrypt },
+      },
+    });
+  }
+
+  async function close() {
+    clearTimeout(timer.current);
+    if (latest.current.pgpEncrypt) {
+      if (dirty.current && !confirm("Este correo está marcado para cifrar y no se guarda en Borradores en claro. ¿Cerrar y descartarlo?")) return;
+      closed.current = true;
+      onClose();
+      return;
+    }
+    if (dirty.current) {
+      try {
+        await save();
+      } catch (e) {
+        if (!confirm(`No se ha podido guardar el borrador (${(e as Error).message}). ¿Cerrar igualmente y perder lo escrito?`)) return;
+      }
+      closed.current = true;
+      onClose("Guardado en Borradores");
+      return;
+    }
+    if (saving.current) await saving.current.catch(() => undefined);
+    closed.current = true;
+    onClose();
+  }
+
+  async function discard() {
+    if ((dirty.current || draft.current) && !confirm("¿Descartar este correo? Se borra también su borrador.")) return;
+    closed.current = true;
+    clearTimeout(timer.current);
+    if (saving.current) await saving.current.catch(() => undefined);
+    if (draft.current) {
+      try {
+        await api("/api/compose/discard", { method: "POST", body: { account: latest.current.account, replaces: draft.current } });
+      } catch (e) {
+        say(`No se ha podido borrar el borrador: ${(e as Error).message}`, true);
+      }
+    }
+    onClose(draft.current ? "Descartado" : undefined);
+  }
+
+  const fmt = (cmd: string, value?: string) => () => editor.current?.exec(cmd, value);
+  const tool = (icon: IconName, label: string, run: () => void) => (
+    <button type="button" className="icon-button small" title={label} aria-label={label} onMouseDown={(e) => e.preventDefault()} onClick={run}>
+      <Icon name={icon} size={18} />
+    </button>
+  );
+  const acc = accounts.find((a) => a.id === account);
+
+  return (
+    <section className="reader-pane composer" aria-label={TITLES[mode]}>
+      <div className="reader-toolbar">
+        <button className="icon-button only-narrow" onClick={() => void close()} aria-label="Cerrar y guardar en Borradores">
+          <Icon name="back" />
+        </button>
+        <button className="primary send-button" onClick={() => void send()}>
+          <Icon name="sent" size={18} />
+          <span>Enviar</span>
+        </button>
+        <button className="tool" onClick={() => fileInput.current?.click()}>
+          <Icon name="clip" />
+          <span>Adjuntar</span>
+        </button>
+        <button
+          type="button"
+          className={`tool ${pgpSign ? "on pgp-active" : ""}`}
+          aria-pressed={pgpSign}
+          disabled={!pgpInfo.available}
+          title={pgpInfo.available ? (pgpSign ? "Firma PGP/MIME activada" : "Firmar este correo con PGP") : "Configura una clave PGP para esta cuenta en Ajustes › PGP"}
+          onClick={() => setPgpSign((v) => !v)}
+        >
+          <Icon name={pgpSign ? "shieldCheck" : "shield"} />
+          <span>Firmar</span>
+        </button>
+        <button
+          type="button"
+          className={`tool ${pgpEncrypt ? "on pgp-active" : ""}`}
+          aria-pressed={pgpEncrypt}
+          title={pgpEncrypt ? "Cifrado PGP/MIME activado" : "Cifrar este correo con PGP"}
+          onClick={() => setPgpEncrypt((v) => !v)}
+        >
+          <Icon name={pgpEncrypt ? "lock" : "lockOpen"} />
+          <span>Cifrar</span>
+        </button>
+        <button className="tool" onClick={() => void discard()}>
+          <Icon name="trash" />
+          <span>Descartar</span>
+        </button>
+        <span className="compose-status" role="status">
+          {pgpEncrypt ? "Cifrado: no se guarda en Borradores" : status}
+        </span>
+        <button className="icon-button only-wide" onClick={() => void close()} aria-label="Cerrar y guardar en Borradores" title="Cerrar (se guarda en Borradores)">
+          <Icon name="close" />
+        </button>
+        <input
+          ref={fileInput}
+          type="file"
+          multiple
+          hidden
+          onChange={(e) => {
+            void addFiles([...(e.target.files ?? [])]);
+            e.target.value = "";
+          }}
+        />
+      </div>
+
+      <div className="composer-body">
+        <div className="composer-fields" style={{ "--acc": accountColor(acc?.color) } as React.CSSProperties}>
+          <div className="compose-from">
+            <span className="field-label">De</span>
+            {mode === "new" && accounts.length > 1 ? (
+              <select value={account} onChange={(e) => void changeAccount(e.target.value)} aria-label="Cuenta desde la que se envía">
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {accountLabel(a)}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="compose-account">
+                <span className="account-dot" aria-hidden="true" />
+                {acc ? accountLabel(acc) : account}
+              </span>
+            )}
+          </div>
+          <AddressField
+            label="Para"
+            value={to}
+            onChange={set(setTo)}
+            autoFocus={!to.length}
+            extra={
+              // Fuera del orden de Tab (tabIndex -1): de Para se pasa al asunto y de ahí al cuerpo.
+              <span className="cc-toggles">
+                {!showCc && (
+                  <button type="button" className="link-button" tabIndex={-1} onClick={() => setShowCc(true)}>
+                    CC
+                  </button>
+                )}
+                {!showBcc && (
+                  <button type="button" className="link-button" tabIndex={-1} onClick={() => setShowBcc(true)}>
+                    CCO
+                  </button>
+                )}
+              </span>
+            }
+          />
+          {showCc && <AddressField label="CC" value={cc} onChange={set(setCc)} />}
+          {showBcc && <AddressField label="CCO" value={bcc} onChange={set(setBcc)} />}
+          <div className="compose-subject">
+            <label htmlFor="compose-subject" className="field-label">
+              Asunto
+            </label>
+            <input
+              id="compose-subject"
+              ref={subjectInput}
+              value={subject}
+              onChange={(e) => set(setSubject)(e.target.value)}
+              onKeyDown={(e) => {
+                // Del asunto, Tab lleva al cuerpo sin pasar por la barra de formato (como en Outlook).
+                if (e.key === "Tab" && !e.shiftKey) {
+                  e.preventDefault();
+                  editor.current?.focus();
+                }
+              }}
+              autoComplete="off"
+            />
+          </div>
+        </div>
+
+        {pgpEncrypt && (
+          <div className={`pgp-banner ${bcc.length > 0 || (keyCheck && keyCheck.missing.length > 0) ? "warn" : keyCheck && keyCheck.found.length > 0 ? "ok" : ""}`} role="status">
+            <Icon name="lock" size={16} />
+            <p>
+              {bcc.length > 0
+                ? "Quita el CCO para poder cifrar este correo (delataría al destinatario oculto)."
+                : ![...to, ...cc].some(validAddress)
+                  ? "Cifrado PGP activo: añade destinatarios para comprobar sus claves públicas."
+                  : checkingKeys
+                    ? "Buscando claves públicas (llavero, WKD y keys.openpgp.org)…"
+                    : keyCheck?.missing.length
+                      ? `Falta la clave pública de: ${keyCheck.missing.join(", ")}. Impórtala en Ajustes › PGP.`
+                      : keyCheck?.found.length
+                        ? `Listo para cifrar a ${keyCheck.found.length} ${keyCheck.found.length === 1 ? "destinatario" : "destinatarios"}${!pgpInfo.available ? " (configura tu clave en Ajustes › PGP para poder leer la copia en Enviados)" : ""}.`
+                        : "Cifrado PGP activo."}
+            </p>
+            {keyCheck && keyCheck.missing.length > 0 && !checkingKeys && (
+              <button type="button" onClick={() => void checkRecipientKeys([...to, ...cc])}>
+                Reintentar
+              </button>
+            )}
+          </div>
+        )}
+
+        {files.length > 0 && (
+          <ul className="compose-files">
+            {files.map((f) => (
+              <li key={f.key} className={f.error ? "error" : f.ref ? "" : "uploading"} title={f.error ?? f.filename}>
+                <Icon name="clip" size={16} />
+                <span className="att-name">{f.filename}</span>
+                <span className="att-size">{f.error ? "No se ha subido" : f.ref ? bytes(f.size) : "Subiendo…"}</span>
+                <button
+                  type="button"
+                  className="icon-button small"
+                  aria-label={`Quitar ${f.filename}`}
+                  onClick={() => {
+                    setFiles((prev) => prev.filter((x) => x.key !== f.key));
+                    changed();
+                  }}
+                >
+                  <Icon name="close" size={14} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <div className="format-bar" role="toolbar" aria-label="Formato">
+          <button type="button" className="icon-button small fmt-letter" title="Negrita (Ctrl+B)" aria-label="Negrita" onMouseDown={(e) => e.preventDefault()} onClick={fmt("bold")}>
+            <b>N</b>
+          </button>
+          <button type="button" className="icon-button small fmt-letter" title="Cursiva (Ctrl+I)" aria-label="Cursiva" onMouseDown={(e) => e.preventDefault()} onClick={fmt("italic")}>
+            <i>K</i>
+          </button>
+          <button type="button" className="icon-button small fmt-letter" title="Subrayado (Ctrl+U)" aria-label="Subrayado" onMouseDown={(e) => e.preventDefault()} onClick={fmt("underline")}>
+            <u>S</u>
+          </button>
+          <select
+            className="fmt-size fmt-font"
+            aria-label="Fuente"
+            title="Fuente"
+            value=""
+            onChange={(e) => {
+              if (e.target.value) editor.current?.exec("fontName", e.target.value);
+            }}
+          >
+            <option value="">Fuente</option>
+            {FONTS.map(([name, family]) => (
+              <option key={name} value={family} style={{ fontFamily: family }}>
+                {name}
+              </option>
+            ))}
+          </select>
+          <select
+            className="fmt-size"
+            aria-label="Tamaño de la letra"
+            value=""
+            onChange={(e) => {
+              if (e.target.value) editor.current?.exec("fontSize", e.target.value);
+            }}
+          >
+            <option value="">Tamaño</option>
+            <option value="2">Pequeño</option>
+            <option value="3">Normal</option>
+            <option value="5">Grande</option>
+            <option value="6">Muy grande</option>
+          </select>
+          <label className="icon-button small fmt-color" title="Color de la letra" onMouseDown={(e) => e.stopPropagation()}>
+            <Icon name="textColor" size={18} />
+            <input type="color" aria-label="Color de la letra" defaultValue="#c00000" onChange={(e) => editor.current?.exec("foreColor", e.target.value)} />
+          </label>
+          {tool("highlight", "Resaltar", fmt("hiliteColor", "#ffff00"))}
+          {tool("listBullet", "Viñetas", fmt("insertUnorderedList"))}
+          {tool("listNumber", "Numeración", fmt("insertOrderedList"))}
+          {tool("outdent", "Reducir sangría", fmt("outdent"))}
+          {tool("indent", "Aumentar sangría", fmt("indent"))}
+          {tool("link", "Enlace (Ctrl+K)", () => {
+            const url = prompt("Dirección del enlace");
+            if (url) editor.current?.exec("createLink", /^[a-z]+:/i.test(url) ? url : `https://${url}`);
+          })}
+          {tool("clearFormat", "Quitar el formato", fmt("removeFormat"))}
+        </div>
+
+        <Editor ref={editor} initial={start.html} font={start.font} images={start.signatureImages ?? []} onChange={onEditorChange} onFiles={(f) => void addFiles(f)} onSend={() => void send()} onBack={() => subjectInput.current?.focus()} label="Cuerpo del correo" />
+      </div>
+    </section>
+  );
+}

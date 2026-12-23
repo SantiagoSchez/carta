@@ -1,0 +1,72 @@
+import type { IconName } from "./Icon";
+import type { MailboxAccount, View } from "./api";
+import type { Route } from "./route";
+
+export const VIEW_NAMES: Record<View, string> = {
+  inbox: "Bandeja de entrada",
+  drafts: "Borradores",
+  archive: "Archivar",
+  sent: "Enviados",
+  trash: "Elementos eliminados",
+  junk: "Correo no deseado",
+  flagged: "Marcados",
+};
+
+export const VIEW_ICONS: Record<View, IconName> = {
+  inbox: "inbox",
+  drafts: "drafts",
+  archive: "archive",
+  sent: "sent",
+  trash: "trash",
+  junk: "junk",
+  flagged: "flag",
+};
+
+/** Las vistas en el orden de Outlook, con el SPECIAL-USE que las define. */
+export const VIEW_ORDER: { view: View; special: string }[] = [
+  { view: "inbox", special: "\\Inbox" },
+  { view: "drafts", special: "\\Drafts" },
+  { view: "archive", special: "\\Archive" },
+  { view: "sent", special: "\\Sent" },
+  { view: "trash", special: "\\Trash" },
+  { view: "junk", special: "\\Junk" },
+];
+
+export const SPECIAL_VIEW: Record<string, View> = Object.fromEntries(VIEW_ORDER.map((v) => [v.special, v.view]));
+
+export function folderName(path: string, specialUse: string | null): string {
+  if (specialUse && SPECIAL_VIEW[specialUse]) return VIEW_NAMES[SPECIAL_VIEW[specialUse]!];
+  if (specialUse === "\\All") return "Todos los correos";
+  if (path.toUpperCase() === "INBOX") return VIEW_NAMES.inbox;
+  return path.split("/").pop() ?? path;
+}
+
+export function folderIcon(path: string, specialUse: string | null): IconName {
+  if (specialUse && SPECIAL_VIEW[specialUse]) return VIEW_ICONS[SPECIAL_VIEW[specialUse]!];
+  if (specialUse === "\\All") return "all";
+  if (/^(pospuesto|snoozed)$/i.test(path)) return "clock";
+  return "folder";
+}
+
+/** Cómo se llama la cuenta en la app: su dirección, en minúsculas. */
+/** Cómo se nombra una cuenta: su nombre, si tiene; si no, su dirección en minúsculas. */
+export function accountLabel(a: { address: string; name?: string }): string {
+  return a.name?.trim() || a.address.toLowerCase();
+}
+
+export function title(route: Route, accounts: MailboxAccount[]): string {
+  const account = accounts.find((a) => a.id === route.account);
+  if (route.q) return "Resultados de la búsqueda";
+  if (route.label) return route.label;
+  if (route.folder) {
+    const f = account?.folders.find((x) => x.path === route.folder);
+    return folderName(route.folder, f?.specialUse ?? null);
+  }
+  return VIEW_NAMES[route.view ?? "inbox"];
+}
+
+/** La carpeta tiene ese uso especial (\\Trash, \\Archive…) en su cuenta. */
+export function isSpecial(accounts: MailboxAccount[], account: string | undefined, folder: string | undefined, use: string): boolean {
+  if (!account || !folder) return false;
+  return accounts.find((a) => a.id === account)?.folders.find((f) => f.path === folder)?.specialUse === use;
+}

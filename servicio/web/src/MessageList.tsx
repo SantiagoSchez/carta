@@ -1,0 +1,625 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api, type Address, type ConversationSummary, type MailboxAccount, type ThreadMessageSummary } from "./api";
+import { accountColor, avatarColor, dateGroup, initials, longDate, shortDate, who } from "./format";
+import { Icon, type IconName } from "./Icon";
+import { accountLabel, folderName } from "./names";
+import { href, type Route } from "./route";
+import { activeFilters, matchesConversation, NO_FILTERS, type Filters } from "./useMessageList";
+import { swipeLook, useSwipe, type SwipeAction } from "./swipe";
+
+interface Props {
+  route: Route;
+  go: (r: Route, replace?: boolean) => void;
+  title: string;
+  accounts: MailboxAccount[];
+  items: ConversationSummary[];
+  loading: boolean;
+  hasMore: boolean;
+  error: string | null;
+  loadMore: () => Promise<void>;
+  patch: (id: string, change: Partial<ConversationSummary>) => void;
+  reload: () => void;
+  filters: Filters;
+  setFilters: (f: Filters) => void;
+  onMenu: () => void;
+  /** Lleva la conversación a la papelera o al archivo (y la quita de la lista). */
+  onRemove: (id: string, kind: "trash" | "archive") => Promise<void>;
+  /** Acciones que aquí no tienen sentido: eliminar en la papelera, archivar en el archivo. */
+  unavailable: SwipeAction[];
+  onCompose: () => void;
+  /** Mensaje actualmente visible en el lector (se actualiza al hacer scroll dentro del hilo). */
+  activeMessage?: string;
+  /** Se llama al pulsar el hilo (explicit=false, enfoca el más reciente) o un hijo concreto (explicit=true). */
+  onSelectMessage?: (id: string, explicit: boolean) => void;
+}
+
+const FILTERS: { key: keyof Filters; label: string; icon: IconName }[] = [
+  { key: "unread", label: "No leídos", icon: "mailUnread" },
+  { key: "flagged", label: "Marcados", icon: "flag" },
+  { key: "toMe", label: "Para mí", icon: "user" },
+  { key: "attachments", label: "Tiene archivos", icon: "clip" },
+  { key: "mentions", label: "Me menciona", icon: "at" },
+];
+
+const SORTS: { key: Filters["sort"]; label: string }[] = [
+  { key: "date", label: "Fecha" },
+  { key: "from", label: "De" },
+  { key: "subject", label: "Asunto" },
+];
+
+function FilterMenu({ filters, setFilters, onClose }: { filters: Filters; setFilters: (f: Filters) => void; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node) && !(e.target as HTMLElement).closest(".filter-button")) onClose();
+    };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [onClose]);
+  const date = filters.sort === "date";
+
+  return (
+    <div className="menu" role="menu" ref={ref} aria-label="Filtrar y ordenar">
+      <p className="menu-heading">Filtrar por</p>
+      {FILTERS.map((f) => (
+        <button key={f.key} role="menuitemcheckbox" aria-checked={!!filters[f.key]} className="menu-item" onClick={() => setFilters({ ...filters, [f.key]: !filters[f.key] })}>
+          <span className="menu-check">{filters[f.key] && <Icon name="check" size={16} />}</span>
+          <Icon name={f.icon} size={18} />
+          <span>{f.label}</span>
+        </button>
+      ))}
+      <hr />
+      <p className="menu-heading">Ordenar por</p>
+      {SORTS.map((s) => (
+        <button key={s.key} role="menuitemradio" aria-checked={filters.sort === s.key} className="menu-item" onClick={() => setFilters({ ...filters, sort: s.key, ascending: false })}>
+          <span className="menu-check">{filters.sort === s.key && <Icon name="check" size={16} />}</span>
+          <span>{s.label}</span>
+        </button>
+      ))}
+      <hr />
+      {[false, true].map((asc) => (
+        <button key={String(asc)} role="menuitemradio" aria-checked={filters.ascending === asc} className="menu-item" onClick={() => setFilters({ ...filters, ascending: asc })}>
+          <span className="menu-check">{filters.ascending === asc && <Icon name="check" size={16} />}</span>
+          <span>{date ? (asc ? "Más antiguo en la parte superior" : "Más reciente en la parte superior") : asc ? "De la Z a la A" : "De la A a la Z"}</span>
+        </button>
+      ))}
+      {activeFilters(filters) > 0 && (
+        <>
+          <hr />
+          <button className="menu-item" onClick={() => setFilters({ ...NO_FILTERS, sort: filters.sort, ascending: filters.ascending })}>
+            <span className="menu-check" />
+            <span>Quitar los filtros</span>
+          </button>
+        </>
+      )}
+      <hr />
+      <p className="menu-note">
+        En la búsqueda: <code>de:</code>, <code>para:</code>, <code>asunto:</code> y <code>tiene:adjuntos</code>.
+      </p>
+    </div>
+  );
+}
+
+function people(c: ConversationSummary, sent: boolean, accounts: MailboxAccount[]): string {
+  if (sent) {
+    const to = c.to[0];
+    return to ? `Para ${who(to)}${c.to.length > 1 ? ` y ${c.to.length - 1} más` : ""}` : "(sin destinatario)";
+  }
+  const mine = new Set(accounts.map((a) => a.address.toLowerCase()));
+  const others = c.participants.filter((p) => !mine.has(p.address.toLowerCase()));
+  const list = (others.length ? others : c.participants).map((p) => (c.participants.length > 2 ? (p.name || p.address).split(/[\s@]/)[0] : who(p)));
+  return list.join(", ") || who(c.from);
+}
+
+/** Etiqueta de carpeta para un correo desplegado dentro de un hilo (p. ej. «Enviados» cuando se mira la bandeja),
+ *  al estilo de Outlook: solo sale si el correo pertenece a otra carpeta distinta de la actual. */
+function childFolderBadge(m: ThreadMessageSummary, route: Route, acc: MailboxAccount | undefined): string | null {
+  const view = route.q && route.scope !== "carpeta" ? undefined : route.view;
+  const activeFolder = route.q && route.scope !== "carpeta" ? undefined : route.folder;
+  const activeLabel = route.q && route.scope !== "carpeta" ? undefined : route.label;
+
+  if (m.draft || m.labels.includes("\\Draft")) {
+    const inDraftsFolder = activeFolder ? acc?.folders.find((f) => f.path === activeFolder)?.specialUse === "\\Drafts" : false;
+    return view === "drafts" || inDraftsFolder ? null : "Borradores";
+  }
+
+  if (acc?.gmail) {
+    const f = acc.folders.find((x) => x.path === m.folder);
+    if (f?.specialUse === "\\Trash") return view === "trash" ? null : "Elementos eliminados";
+    if (f?.specialUse === "\\Junk") return view === "junk" ? null : "Correo no deseado";
+    if (activeLabel) {
+      if (m.labels.includes(activeLabel)) return null;
+      if (m.labels.includes("\\Sent")) return "Enviados";
+      if (m.labels.includes("\\Inbox")) return "Bandeja de entrada";
+      return null;
+    }
+    if (view === "inbox") {
+      if (m.labels.includes("\\Inbox")) return null;
+      if (m.labels.includes("\\Sent")) return "Enviados";
+      return "Archivar";
+    }
+    if (view === "sent") {
+      if (m.labels.includes("\\Sent")) return null;
+      if (m.labels.includes("\\Inbox")) return "Bandeja de entrada";
+      return "Archivar";
+    }
+    if (view === "archive") {
+      if (m.labels.includes("\\Sent") && !m.labels.includes("\\Inbox")) return "Enviados";
+      if (m.labels.includes("\\Inbox")) return "Bandeja de entrada";
+      return null;
+    }
+    if (m.labels.includes("\\Sent") && !m.labels.includes("\\Inbox")) return "Enviados";
+    return null;
+  }
+
+  const folderInfo = acc?.folders.find((f) => f.path === m.folder);
+  const special = folderInfo?.specialUse ?? null;
+  if (activeFolder) return m.folder === activeFolder ? null : folderName(m.folder, special);
+  if (view === "inbox") return special === "\\Inbox" || m.folder.toUpperCase() === "INBOX" ? null : folderName(m.folder, special);
+  if (view === "sent") return special === "\\Sent" ? null : folderName(m.folder, special);
+  if (view === "drafts") return special === "\\Drafts" ? null : folderName(m.folder, special);
+  if (view === "archive") return special === "\\Archive" ? null : folderName(m.folder, special);
+  if (view === "trash") return special === "\\Trash" ? null : folderName(m.folder, special);
+  if (view === "junk") return special === "\\Junk" ? null : folderName(m.folder, special);
+  if (special === "\\Sent" || special === "\\Archive" || special === "\\Trash" || special === "\\Junk") {
+    return folderName(m.folder, special);
+  }
+  return null;
+}
+
+export function MessageList(p: Props) {
+  const { route, go, filters } = p;
+  const [query, setQuery] = useState(route.q ?? "");
+  const [menu, setMenu] = useState(false);
+  const [more, setMore] = useState(false);
+  const [folded, setFolded] = useState<Set<string>>(new Set());
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const lastSyncedRouteM = useRef<string | undefined>(undefined);
+  const paneRef = useRef<HTMLElement>(null);
+  const activeId = p.activeMessage ?? route.m;
+  const [swipe] = useSwipe();
+  const can = (a: SwipeAction) => (p.unavailable.includes(a) ? "none" : a);
+  const typing = useRef<number | undefined>(undefined);
+  const byId = new Map(p.accounts.map((a) => [a.id, a]));
+  const scope = route.account ? byId.get(route.account) : undefined;
+  const sent = route.view === "sent" || route.view === "drafts";
+  const grouped = filters.sort === "date";
+  const nFilters = activeFilters(filters);
+
+  useEffect(() => setQuery(route.q ?? ""), [route.q]);
+
+  // Al seleccionar una conversación (clic, teclado j/k o enlace directo), se expande si es hilo y se cierra cualquier otro.
+  useEffect(() => {
+    if (!route.m) {
+      if (lastSyncedRouteM.current !== undefined) {
+        lastSyncedRouteM.current = undefined;
+        setExpandedId(null);
+      }
+      return;
+    }
+    if (route.m === lastSyncedRouteM.current) return;
+    const match = p.items.find((c) => matchesConversation(c, route.m));
+    if (!match) return;
+    lastSyncedRouteM.current = route.m;
+    setExpandedId(match.messages && match.messages.length > 1 ? match.id : null);
+  }, [route.m, p.items]);
+
+  // Si al hacer scroll en el lector el hijo activo del hilo desplegado queda fuera de vista en la lista, lo acerca suavemente.
+  useEffect(() => {
+    if (!activeId || !matchMedia("(min-width: 761px)").matches) return;
+    const pane = paneRef.current;
+    if (!pane) return;
+    const el = pane.querySelector<HTMLElement>(".thread-child-item.selected");
+    if (!el) return;
+    const paneRect = pane.getBoundingClientRect();
+    const headBottom = pane.querySelector(".list-head")?.getBoundingClientRect().bottom ?? paneRect.top;
+    const elRect = el.getBoundingClientRect();
+    if (elRect.top < headBottom || elRect.bottom > paneRect.bottom) {
+      el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }, [activeId]);
+
+  const groups = useMemo(() => {
+    const out: { name: string; items: ConversationSummary[] }[] = [];
+    for (const c of p.items) {
+      const name = !grouped ? "" : c.pinned ? "Fijados" : dateGroup(c.date);
+      const last = out[out.length - 1];
+      if (last && last.name === name) last.items.push(c);
+      else out.push({ name, items: [c] });
+    }
+    return out;
+  }, [p.items, grouped]);
+
+  function search(value: string) {
+    setQuery(value);
+    clearTimeout(typing.current);
+    typing.current = window.setTimeout(() => {
+      const q = value.trim();
+      go({ ...route, q: q || undefined, scope: q ? route.scope : undefined, m: undefined }, !!route.q === !!q);
+    }, 300);
+  }
+
+  function run(c: ConversationSummary, action: SwipeAction) {
+    if (action === "pin") void quick(c, "pinned");
+    else if (action === "flag") void quick(c, "flagged");
+    else if (action === "trash" || action === "archive") void p.onRemove(c.id, action);
+    else if (action === "read") {
+      const unread = !c.unread;
+      p.patch(c.id, { unread, unreadCount: unread ? 1 : 0 });
+      api(`/api/messages/${encodeURIComponent(c.id)}/seen`, { method: "POST", body: { seen: !unread, thread: true } }).catch(() => p.patch(c.id, { unread: c.unread, unreadCount: c.unreadCount }));
+    }
+  }
+
+  async function quick(c: ConversationSummary, kind: "pinned" | "flagged") {
+    const value = !c[kind];
+    p.patch(c.id, { [kind]: value });
+    try {
+      await api(`/api/messages/${encodeURIComponent(c.id)}/${kind}`, { method: "POST", body: { [kind]: value } });
+      if (kind === "pinned") p.reload();
+    } catch {
+      p.patch(c.id, { [kind]: !value });
+    }
+  }
+
+  return (
+    <section className="list-pane" ref={paneRef} aria-label={p.title}>
+      <header className="list-head">
+        <div className="list-title-row">
+          <button className="icon-button only-narrow-nav" onClick={p.onMenu} aria-label="Abrir el menú">
+            <Icon name="menu" />
+          </button>
+          <div className="list-heading">
+            <h1 className="list-title">{p.title}</h1>
+            <p className="list-sub" style={scope ? ({ "--acc": accountColor(scope.color) } as React.CSSProperties) : undefined}>
+              {scope && <span className="account-dot" aria-hidden="true" />}
+              {scope ? accountLabel(scope) : "Todas las cuentas"}
+            </p>
+          </div>
+          <div className="menu-anchor">
+            <button className={`icon-button filter-button ${nFilters || filters.sort !== "date" || filters.ascending ? "on" : ""}`} aria-haspopup="menu" aria-expanded={menu} aria-label="Filtrar y ordenar" onClick={() => setMenu(!menu)}>
+              <Icon name="filter" />
+              {nFilters > 0 && <span className="badge">{nFilters}</span>}
+            </button>
+            {menu && <FilterMenu filters={filters} setFilters={p.setFilters} onClose={() => setMenu(false)} />}
+          </div>
+        </div>
+        <div className="search">
+          <Icon name="search" size={18} />
+          <input type="search" placeholder="Buscar" aria-label="Buscar" value={query} onChange={(e) => search(e.target.value)} onKeyDown={(e) => e.key === "Escape" && search("")} />
+        </div>
+        {route.q && (
+          <div className="scope" role="group" aria-label="Dónde buscar">
+            <button className={route.scope !== "carpeta" ? "on" : ""} aria-pressed={route.scope !== "carpeta"} onClick={() => go({ ...route, scope: undefined, m: undefined }, true)}>
+              Todas las carpetas
+            </button>
+            <button className={route.scope === "carpeta" ? "on" : ""} aria-pressed={route.scope === "carpeta"} onClick={() => go({ ...route, scope: "carpeta", m: undefined }, true)}>
+              Esta carpeta
+            </button>
+          </div>
+        )}
+      </header>
+
+      {p.error && <p className="list-note error">{p.error}</p>}
+      {!p.loading && !p.error && p.items.length === 0 && (
+        <p className="list-note">{route.q ? `Nada coincide con «${route.q}» en los últimos 90 días.` : nFilters ? "Ningún correo pasa los filtros." : "No hay correos aquí en los últimos 90 días."}</p>
+      )}
+
+      {groups.map((g, gi) => {
+        const isFolded = folded.has(g.name);
+        return (
+          <section key={`${g.name}-${gi}`} className="list-group">
+            {g.name && (
+              <button
+                className="group-header"
+                aria-expanded={!isFolded}
+                onClick={() =>
+                  setFolded((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(g.name)) next.delete(g.name);
+                    else next.add(g.name);
+                    return next;
+                  })
+                }
+              >
+                <Icon name={isFolded ? "chevron" : "down"} size={16} />
+                {g.name}
+              </button>
+            )}
+            {!isFolded && (
+              <ol className="messages">
+                {g.items.map((c) => (
+                  <Row
+                    key={c.id}
+                    c={c}
+                    route={route}
+                    go={go}
+                    activeId={activeId}
+                    onSelect={p.onSelectMessage}
+                    acc={byId.get(c.account)}
+                    from={people(c, sent, p.accounts)}
+                    lead={sent ? c.to[0] : c.from}
+                    right={can(swipe.right)}
+                    left={can(swipe.left)}
+                    canTrash={can("trash") !== "none"}
+                    expanded={expandedId === c.id}
+                    onToggleExpand={() => setExpandedId((prev) => (prev === c.id ? null : c.id))}
+                    onExpand={() => setExpandedId(c.messages && c.messages.length > 1 ? c.id : null)}
+                    onRun={(a) => run(c, a)}
+                  />
+                ))}
+              </ol>
+            )}
+          </section>
+        );
+      })}
+
+      {p.hasMore && (
+        <button
+          className="load-more"
+          disabled={more}
+          onClick={async () => {
+            setMore(true);
+            await p.loadMore().finally(() => setMore(false));
+          }}
+        >
+          {more ? "Cargando…" : "Más antiguos"}
+        </button>
+      )}
+      <button className="compose-fab" onClick={p.onCompose} aria-label="Correo nuevo" title="Correo nuevo">
+        <Icon name="compose" size={22} />
+      </button>
+    </section>
+  );
+}
+
+const ARM = 88; // a partir de aquí, al soltar se hace la acción
+const EDGE = 28; // desde el borde izquierdo se abre el menú: eso no es de la fila
+
+interface RowProps {
+  c: ConversationSummary;
+  route: Route;
+  go: (r: Route, replace?: boolean) => void;
+  activeId: string | undefined;
+  onSelect?: (id: string, explicit: boolean) => void;
+  acc: MailboxAccount | undefined;
+  from: string;
+  lead: Address | null | undefined;
+  right: SwipeAction;
+  left: SwipeAction;
+  canTrash: boolean;
+  expanded: boolean;
+  onToggleExpand: () => void;
+  onExpand: () => void;
+  onRun: (action: SwipeAction) => void;
+}
+
+/**
+ * Una conversación de la lista. Con ratón, los botones aparecen al pasar por encima; en pantallas táctiles,
+ * deslizarla hacia un lado hace la acción elegida en Ajustes, Gestos. El anillo del avatar es el color de la cuenta.
+ * Si el hilo tiene más de un correo, se puede desplegar como en Outlook para ver cada mensaje debajo.
+ */
+function Row({ c, route, go, activeId, onSelect, acc, from, lead, right, left, canTrash, expanded, onToggleExpand, onExpand, onRun }: RowProps) {
+  const drag = useRef<{ x: number; y: number; horizontal?: boolean; dx: number; armed: boolean } | null>(null);
+  const [dx, setDx] = useState<number | null>(null);
+  const [leaving, setLeaving] = useState(0);
+  const suppressClick = useRef(false);
+  const hasThread = !!(c.messages && c.messages.length > 1);
+  const isExpanded = hasThread && expanded;
+  const activeHere = matchesConversation(c, activeId);
+  const parentSelected = activeHere && (!isExpanded || !c.messages?.some((m) => m.id === activeId));
+  const offset = leaving || dx || 0;
+  const action = offset > 0 ? right : offset < 0 ? left : "none";
+  const armed = Math.abs(offset) >= ARM && action !== "none";
+  const look = swipeLook(action, c);
+
+  const onTouchStart = (e: React.TouchEvent) => {
+    const t = e.touches[0];
+    drag.current = t && t.clientX > EDGE ? { x: t.clientX, y: t.clientY, dx: 0, armed: false } : null;
+  };
+  const onTouchMove = (e: React.TouchEvent) => {
+    const d = drag.current;
+    const t = e.touches[0];
+    if (!d || !t) return;
+    const mx = t.clientX - d.x;
+    const my = t.clientY - d.y;
+    if (d.horizontal === undefined && (Math.abs(mx) > 10 || Math.abs(my) > 10)) d.horizontal = Math.abs(mx) > Math.abs(my);
+    if (!d.horizontal) return;
+    const side = mx > 0 ? right : left;
+    // Hacia un lado sin acción, la fila apenas cede.
+    d.dx = side === "none" ? Math.sign(mx) * Math.min(Math.abs(mx) * 0.15, 16) : mx;
+    const nowArmed = side !== "none" && Math.abs(d.dx) >= ARM;
+    if (nowArmed && !d.armed) navigator.vibrate?.(8);
+    d.armed = nowArmed;
+    setDx(d.dx);
+  };
+  const onTouchEnd = () => {
+    const d = drag.current;
+    drag.current = null;
+    if (!d?.horizontal) return;
+    suppressClick.current = true;
+    const side = d.dx > 0 ? right : left;
+    if (!d.armed || side === "none") {
+      setDx(null);
+      return;
+    }
+    if (side === "trash" || side === "archive") {
+      // Sale de la pantalla y luego desaparece de la lista.
+      setLeaving(Math.sign(d.dx) * innerWidth);
+      setDx(null);
+      window.setTimeout(() => onRun(side), 170);
+    } else {
+      setDx(null);
+      onRun(side);
+    }
+  };
+
+  return (
+    <li
+      className={`message-item ${parentSelected ? "selected" : ""} ${isExpanded ? "expanded" : ""} ${c.pinned ? "pinned" : ""} ${c.unread ? "unread" : ""} ${dx !== null ? "dragging" : ""}`}
+      style={{ "--acc": accountColor(acc?.color) } as React.CSSProperties}
+    >
+      <div className="message-head-wrap">
+        {offset !== 0 && action !== "none" && (
+          <span className={`swipe-bg ${offset > 0 ? "to-right" : "to-left"} act-${action} ${armed ? "armed" : ""}`} aria-hidden="true">
+            <Icon name={look.icon} size={22} filled={action === "pin" ? !c.pinned : action === "flag" ? !c.flagged : false} />
+            <span>{look.label}</span>
+          </span>
+        )}
+        <div className="message-row-shell" style={{ transform: offset ? `translateX(${offset}px)` : undefined }}>
+          {hasThread && (
+            <button
+              type="button"
+              className="thread-toggle"
+              aria-expanded={isExpanded}
+              aria-label={isExpanded ? `Plegar hilo (${c.count} correos)` : `Desplegar hilo (${c.count} correos)`}
+              title={isExpanded ? "Plegar hilo" : "Desplegar hilo"}
+              onClick={onToggleExpand}
+            >
+              <Icon name={isExpanded ? "down" : "chevron"} size={15} />
+              <span className="thread-count" aria-hidden="true">
+                {c.count}
+              </span>
+            </button>
+          )}
+          <a
+            href={href({ ...route, m: c.id })}
+            className="message-row"
+            aria-current={parentSelected ? "true" : undefined}
+            title={acc ? accountLabel(acc) : undefined}
+            onTouchStart={onTouchStart}
+            onTouchMove={onTouchMove}
+            onTouchEnd={onTouchEnd}
+            onTouchCancel={() => {
+              drag.current = null;
+              setDx(null);
+            }}
+            onClick={(e) => {
+              if (suppressClick.current) {
+                e.preventDefault();
+                suppressClick.current = false;
+                return;
+              }
+              if (e.metaKey || e.ctrlKey) return;
+              e.preventDefault();
+              // Abrir otro correo cierra el editor (que guarda antes lo escrito), despliega el hilo y enfoca el más reciente.
+              onExpand();
+              onSelect?.(c.messages?.[0]?.id ?? c.id, false);
+              go({ ...route, m: c.id, c: undefined }, !!route.m && matchMedia("(min-width: 761px)").matches);
+            }}
+          >
+            <span className="avatar" style={{ background: avatarColor(lead?.address) }} aria-hidden="true">
+              {initials(lead)}
+            </span>
+            <span className="row-main">
+              <span className="row-top">
+                {c.unread && <span className="unread-dot" aria-hidden="true" />}
+                <span className="row-from">{from}</span>
+                {c.replied && (
+                  <span className="row-top-right">
+                    <span className="reply-mark" title="Respondido">
+                      <Icon name="reply" size={22} label="Respondido" />
+                    </span>
+                  </span>
+                )}
+              </span>
+              <span className="row-subject">
+                {(c.hasDraft || c.draft) && <span className="row-draft">Borrador</span>}
+                <span className="subject-text">{c.subject || "(sin asunto)"}</span>
+                <time dateTime={c.date}>{shortDate(c.date)}</time>
+              </span>
+              <span className="row-bottom">
+                <span className="row-snippet">{c.snippet}</span>
+                <span className="row-icons">
+                  {c.pgp === "encrypted" && <Icon name="lock" size={15} label="Cifrado con PGP" />}
+                  {c.pgp === "signed" && <Icon name="shieldCheck" size={15} label="Firmado con PGP" />}
+                  {c.hasAttachments && <Icon name="clip" size={15} label="Con adjuntos" />}
+                  {c.pinned && (
+                    <span className="pin-mark">
+                      <Icon name="pin" size={15} label="Fijada" />
+                    </span>
+                  )}
+                  {c.flagged && (
+                    <span className="flag-mark">
+                      <Icon name="flag" size={15} filled label="Marcado" />
+                    </span>
+                  )}
+                </span>
+              </span>
+            </span>
+          </a>
+        </div>
+        <span className="row-actions">
+          <button className="icon-button small" onClick={() => onRun("pin")} aria-label={c.pinned ? "Soltar" : "Fijar arriba"} title={c.pinned ? "Soltar" : "Fijar arriba"}>
+            <Icon name="pin" size={16} filled={c.pinned} />
+          </button>
+          {canTrash && (
+            <button className="icon-button small danger" onClick={() => onRun("trash")} aria-label="Eliminar" title="Eliminar">
+              <Icon name="trash" size={16} />
+            </button>
+          )}
+        </span>
+      </div>
+      {isExpanded && (
+        <ol className="thread-children">
+          {c.messages!.map((m) => {
+            const childSelected = activeId === m.id;
+            const badge = childFolderBadge(m, route, acc);
+            return (
+              <li key={m.id} className={`thread-child-item ${childSelected ? "selected" : ""} ${m.unread ? "unread" : ""}`}>
+                <a
+                  href={href({ ...route, m: m.id })}
+                  className="thread-child"
+                  aria-current={childSelected ? "true" : undefined}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey) return;
+                    e.preventDefault();
+                    onSelect?.(m.id, true);
+                    go({ ...route, m: c.id, c: undefined }, !!route.m && matchMedia("(min-width: 761px)").matches);
+                  }}
+                >
+                  <span className="child-top">
+                    {m.unread && <span className="unread-dot" aria-hidden="true" />}
+                    <span className="child-from">{who(m.from)}</span>
+                    <span className="child-icons">
+                      {m.pgp === "encrypted" && <Icon name="lock" size={14} label="Cifrado con PGP" />}
+                      {m.pgp === "signed" && <Icon name="shieldCheck" size={14} label="Firmado con PGP" />}
+                      {m.hasAttachments && <Icon name="clip" size={14} label="Con adjuntos" />}
+                      {m.flagged && (
+                        <span className="flag-mark">
+                          <Icon name="flag" size={14} filled label="Marcado" />
+                        </span>
+                      )}
+                      {m.answered && (
+                        <span className="reply-mark small" title="Respondido">
+                          <Icon name="reply" size={19} label="Respondido" />
+                        </span>
+                      )}
+                    </span>
+                  </span>
+                  <span className="child-bottom">
+                    <span className="child-snippet">{m.snippet || (m.draft ? "(borrador)" : "")}</span>
+                    {badge ? (
+                      <span className={`folder-pill ${m.draft ? "draft" : ""}`} title={longDate(m.date)}>
+                        {badge}
+                      </span>
+                    ) : (
+                      <time dateTime={m.date} title={longDate(m.date)}>
+                        {shortDate(m.date)}
+                      </time>
+                    )}
+                  </span>
+                </a>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </li>
+  );
+}

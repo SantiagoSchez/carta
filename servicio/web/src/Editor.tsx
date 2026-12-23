@@ -1,0 +1,169 @@
+// El cuerpo de lo que se escribe, con la firma y la cita dentro, como en Outlook. Va en un iframe sin scripts y con
+// su propia CSP: los estilos del correo citado no tocan la app, y lo que se pegue no puede ejecutar nada. La página
+// lo maneja desde fuera (allow-same-origin): contentEditable, execCommand y los eventos de su documento.
+
+import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+
+export interface EditorHandle {
+  html(): string;
+  focus(): void;
+  exec(command: string, value?: string): void;
+  /** Cambia la firma (al cambiar de cuenta): el bloque .signature, o al final si no lo hay. */
+  replaceSignature(html: string): void;
+  insertHtml(html: string): void;
+}
+
+interface Props {
+  initial: string;
+  font: { family: string; size: string };
+  /** URL de imágenes de fuera que se dejan cargar: las de las firmas. */
+  images: string[];
+  onChange: (html: string) => void;
+  /** Ficheros soltados o pegados que no son imágenes: van como adjuntos. */
+  onFiles: (files: File[]) => void;
+  /** Ctrl/Cmd + Intro. */
+  onSend: () => void;
+  /** Mayúsculas + Tab: vuelve al campo de antes (el asunto), sin pasar por la barra de formato. */
+  onBack?: () => void;
+  label: string;
+}
+
+function readAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(file);
+  });
+}
+
+function shell(initial: string, font: Props["font"], images: string[]): string {
+  // Lo remoto, bloqueado (una imagen de un correo citado avisaría a su remitente), salvo las imágenes de las firmas,
+  // una a una por su URL. El servidor ya las da sin espacios, comas, puntos y coma ni comillas.
+  const allowed = images.filter((u) => /^https?:\/\/[^\s;,'"<>]+$/i.test(u)).join(" ");
+  const csp = `default-src 'none'; img-src ${location.origin} data: blob:${allowed ? ` ${allowed}` : ""}; style-src 'unsafe-inline'; font-src data:`;
+  const family = font.family.replace(/[<>"]/g, "");
+  const size = font.size.replace(/[<>";]/g, "");
+  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html{color-scheme:light;height:auto;overflow-y:hidden;overflow-x:auto;scrollbar-width:thin}body{margin:0;padding:14px 18px 28px;min-height:260px;box-sizing:border-box;background:#fff;color:#000;font-family:${family};font-size:${size};line-height:1.35;overflow-wrap:anywhere;outline:none;caret-color:#0f6cbd}img{max-width:100%;height:auto}blockquote{margin:0 0 0 .8em;padding-left:.8em;border-left:2px solid #c8c8c8}a{color:#0563c1}</style></head><body contenteditable="true" spellcheck="true">${initial}</body></html>`;
+}
+
+export const Editor = forwardRef<EditorHandle, Props>(function Editor({ initial, font, images, onChange, onFiles, onSend, onBack, label }, ref) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const handlers = useRef({ onChange, onFiles, onSend, onBack });
+  handlers.current = { onChange, onFiles, onSend, onBack };
+  // El documento se monta una vez: lo de dentro es del usuario y no se repinta desde React.
+  const srcdoc = useRef(shell(initial, font, images));
+
+  const doc = () => frame.current?.contentDocument ?? null;
+  const emitChange = () => handlers.current.onChange(doc()?.body.innerHTML ?? "");
+
+  useImperativeHandle(ref, () => ({
+    html: () => doc()?.body.innerHTML ?? "",
+    focus: () => {
+      const d = doc();
+      if (!d) return;
+      frame.current?.contentWindow?.focus();
+      // Al principio, delante de la firma y la cita.
+      const range = d.createRange();
+      range.setStart(d.body, 0);
+      range.collapse(true);
+      const sel = d.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+    },
+    exec: (command, value) => {
+      frame.current?.contentWindow?.focus();
+      doc()?.execCommand(command, false, value);
+      emitChange();
+    },
+    insertHtml: (html) => {
+      frame.current?.contentWindow?.focus();
+      doc()?.execCommand("insertHTML", false, html);
+      emitChange();
+    },
+    replaceSignature: (html) => {
+      const d = doc();
+      if (!d) return;
+      const old = d.querySelector(".signature");
+      const holder = d.createElement("div");
+      holder.innerHTML = html;
+      const fresh = holder.querySelector(".signature");
+      if (old && fresh) old.replaceWith(fresh);
+      else if (old) old.remove();
+      else if (fresh) {
+        const quoted = d.querySelector("hr");
+        if (quoted) quoted.before(fresh);
+        else d.body.append(fresh);
+      }
+      emitChange();
+    },
+  }));
+
+  useEffect(() => {
+    const el = frame.current;
+    if (!el) return;
+    let observer: ResizeObserver | undefined;
+    let raf = 0;
+    const attach = () => {
+      const d = el.contentDocument;
+      // Hasta que carga el srcdoc, el iframe tiene un about:blank que se tira.
+      if (!d?.body || d.URL !== "about:srcdoc" || d.body.dataset.ready) return !!d?.body?.dataset.ready;
+      d.body.dataset.ready = "1";
+      d.execCommand("styleWithCSS", false, "true");
+      d.execCommand("defaultParagraphSeparator", false, "div");
+      const fit = () => {
+        el.style.height = `${Math.max(d.documentElement.scrollHeight, 260) + 2}px`;
+      };
+      observer = new ResizeObserver(fit);
+      observer.observe(d.body);
+      fit();
+      d.addEventListener("input", () => handlers.current.onChange(d.body.innerHTML));
+      d.addEventListener("keydown", (e) => {
+        if (e.key === "Tab" && e.shiftKey && handlers.current.onBack) {
+          e.preventDefault();
+          handlers.current.onBack();
+        } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+          e.preventDefault();
+          handlers.current.onSend();
+        } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+          e.preventDefault();
+          const url = prompt("Dirección del enlace");
+          if (url) d.execCommand("createLink", false, /^[a-z]+:/i.test(url) ? url : `https://${url}`);
+        }
+      });
+      const takeFiles = async (files: File[], e: Event) => {
+        if (!files.length) return;
+        e.preventDefault();
+        const images = files.filter((f) => f.type.startsWith("image/"));
+        const rest = files.filter((f) => !f.type.startsWith("image/"));
+        for (const img of images) d.execCommand("insertHTML", false, `<img src="${await readAsDataUrl(img)}" alt="">`);
+        if (rest.length) handlers.current.onFiles(rest);
+        handlers.current.onChange(d.body.innerHTML);
+      };
+      d.addEventListener("paste", (e) => {
+        const files = [...(e.clipboardData?.files ?? [])];
+        // Con HTML en el portapapeles (copiar de otra web o de Word), lo pega el navegador con sus imágenes.
+        if (files.length && !e.clipboardData?.types.includes("text/html")) void takeFiles(files, e);
+      });
+      d.addEventListener("dragover", (e) => e.preventDefault());
+      d.addEventListener("drop", (e) => void takeFiles([...(e.dataTransfer?.files ?? [])], e));
+      // Los enlaces no se abren dentro del editor al pulsarlos.
+      d.addEventListener("click", (e) => {
+        if ((e.target as Element).closest("a")) e.preventDefault();
+      });
+      return true;
+    };
+    const tick = () => {
+      if (!attach()) raf = requestAnimationFrame(tick);
+    };
+    tick();
+    el.addEventListener("load", attach);
+    return () => {
+      cancelAnimationFrame(raf);
+      observer?.disconnect();
+      el.removeEventListener("load", attach);
+    };
+  }, []);
+
+  return <iframe ref={frame} className="editor-frame" title={label} sandbox="allow-same-origin" srcDoc={srcdoc.current} />;
+});

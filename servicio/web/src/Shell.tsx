@@ -1,0 +1,479 @@
+import type { TwbAction } from "./TwbActions";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, type FullMessage } from "./api";
+import { TooltipLayer } from "./Tooltip";
+import { Composer, type ComposeSnapshot, type Outgoing } from "./Composer";
+import { undoSeconds } from "./sending";
+import type { Theme } from "./theme";
+import { MessageList } from "./MessageList";
+import { isSpecial, title } from "./names";
+import type { SwipeAction } from "./swipe";
+import { Reader } from "./Reader";
+import { useRoute } from "./route";
+import { Settings } from "./Settings";
+import { Sidebar } from "./Sidebar";
+import { UpdateBanner, useUpdates } from "./updates";
+import { useMailboxes } from "./useMailboxes";
+import { matchesConversation, NO_FILTERS, useMessageList, type Filters } from "./useMessageList";
+
+const SORT_KEY = "correo.orden";
+
+interface Toast {
+  text: string;
+  error?: boolean;
+  action?: { label: string; run: () => void };
+}
+
+/** Un correo en la bandeja de salida: los segundos que faltan (0: saliendo ya) y cómo deshacerlo mientras espera. */
+interface Outbox {
+  id: number;
+  left: number;
+  undo?: () => void;
+}
+
+function initialFilters(): Filters {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SORT_KEY) ?? "{}") as Partial<Filters>;
+    return { ...NO_FILTERS, sort: saved.sort ?? "date", ascending: saved.ascending ?? false };
+  } catch {
+    return NO_FILTERS;
+  }
+}
+
+export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; theme: Theme; setTheme: (t: Theme) => void }) {
+  const [route, go] = useRoute();
+  // Correo visible/enfocado dentro del hilo abierto (para resaltarlo en el hilo desplegado de la lista).
+  const [activeMessage, setActiveMessage] = useState<string | undefined>(route.m);
+  const [jump, setJump] = useState<{ id: string; explicit: boolean; seq: number } | null>(null);
+  const jumpSeq = useRef(0);
+  const onSelectMessage = useCallback((id: string, explicit: boolean) => {
+    setActiveMessage(id);
+    setJump({ id, explicit, seq: ++jumpSeq.current });
+  }, []);
+  const { data, version, refresh, syncNow } = useMailboxes();
+  const updates = useUpdates();
+  const [navOpen, setNavOpen] = useState(false);
+  const [filters, setFiltersState] = useState(initialFilters);
+  const setFilters = (f: Filters) => {
+    setFiltersState(f);
+    localStorage.setItem(SORT_KEY, JSON.stringify({ sort: f.sort, ascending: f.ascending }));
+  };
+  const accounts = data?.accounts ?? [];
+  // «Abrir en twb» sale si hay token de twb; se mira al entrar y al volver de Ajustes.
+  // Con él, también los botones de twb de Ajustes.
+  const [twb, setTwb] = useState(false);
+  const [twbActions, setTwbActions] = useState<TwbAction[]>([]);
+  useEffect(() => {
+    if (route.page !== "mail") return;
+    api<{ configured: boolean }>("/api/twb?check=0")
+      .then(async (r) => {
+        setTwb(r.configured);
+        setTwbActions(r.configured ? (await api<{ actions: TwbAction[] }>("/api/twb/actions")).actions : []);
+      })
+      .catch(() => setTwb(false));
+  }, [route.page]);
+  const list = useMessageList(route, version, filters);
+  const heading = title(route, accounts);
+
+  useEffect(() => {
+    if (!route.m) {
+      setActiveMessage(undefined);
+      setJump(null);
+      return;
+    }
+    const match = list.items.find((c) => matchesConversation(c, route.m));
+    if (!match) return;
+    setActiveMessage((cur) => (matchesConversation(match, cur) ? cur : (match.messages?.[0]?.id ?? match.id)));
+  }, [route.m, list.items]);
+
+  const [toast, setToast] = useState<Toast | null>(null);
+  const toastTimer = useRef<number | undefined>(undefined);
+  const say = useCallback((text: string, error = false, action?: Toast["action"], ms?: number) => {
+    setToast({ text, error, action });
+    clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), ms ?? (error ? 6000 : 3500));
+  }, []);
+
+  // Escribir: el editor ocupa el sitio del lector. Al enviar, el correo espera unos segundos en la bandeja de
+  // salida por si se deshace; si se deshace o falla, el editor vuelve a abrirse tal cual.
+  const [restore, setRestore] = useState<ComposeSnapshot | null>(null);
+  const routeRef = useRef(route);
+  routeRef.current = route;
+  const pending = useRef(0);
+  const compose = useCallback((spec: string) => {
+    setRestore(null);
+    setNavOpen(false);
+    go({ ...routeRef.current, c: spec });
+  }, [go]);
+  // Clave estable mientras siga abierta la misma sesión de redacción: al autoguardar se actualiza la URL con el nuevo
+  // id de borrador (replaceState) sin desmontar el editor ni perder el cursor.
+  const composeSession = useRef({ key: 0, spec: route.c });
+  if (route.c !== composeSession.current.spec) {
+    composeSession.current = { key: composeSession.current.key + 1, spec: route.c };
+  }
+  const onDraftSaved = useCallback(
+    (draftId: string) => {
+      const r = routeRef.current;
+      if (!r.c) return;
+      const nextSpec = `draft:${draftId}`;
+      if (r.c === nextSpec) return;
+      const oldDraftId = r.c.startsWith("draft:") ? r.c.slice(6) : null;
+      composeSession.current.spec = nextSpec;
+      go({ ...r, c: nextSpec, m: oldDraftId && r.m === oldDraftId ? draftId : r.m }, true);
+    },
+    [go],
+  );
+  // Al cerrar un borrador retomado desde Borradores, el correo abierto (ese borrador) puede haberse borrado o cambiado:
+  // se cierra también; si se respondía dentro de un hilo de la bandeja, el hilo sigue abierto.
+  const leaveCompose = useCallback(() => {
+    const r = routeRef.current;
+    const draftId = r.c?.startsWith("draft:") ? r.c.slice(6) : null;
+    go({ ...r, c: undefined, m: draftId && r.m === draftId ? undefined : r.m }, true);
+  }, [go]);
+  const closeCompose = useCallback(
+    (message?: string) => {
+      setRestore(null);
+      leaveCompose();
+      if (message) say(message);
+      if (routeRef.current.view === "drafts") list.reload();
+    },
+    [leaveCompose, say, list],
+  );
+  const reopen = useCallback(
+    (snapshot: ComposeSnapshot) => {
+      setRestore(snapshot);
+      go({ ...routeRef.current, c: snapshot.spec });
+    },
+    [go],
+  );
+  // La bandeja de salida va en sus propios avisos, encima de los demás: otro aviso (archivar, por ejemplo) no tapa la
+  // cuenta atrás ni el botón de deshacer.
+  const [outbox, setOutbox] = useState<Outbox[]>([]);
+  const outboxId = useRef(0);
+  const updateOutbox = (id: number, change: Partial<Outbox> | null) =>
+    setOutbox((list) => (change ? list.map((e) => (e.id === id ? { ...e, ...change } : e)) : list.filter((e) => e.id !== id)));
+  const sendNow = useCallback(
+    async (payload: Outgoing, snapshot: ComposeSnapshot, id: number) => {
+      pending.current++;
+      updateOutbox(id, { left: 0, undo: undefined });
+      try {
+        await api("/api/compose/send", { method: "POST", body: payload });
+        say("Enviado", false, undefined, 4000);
+        void refresh();
+      } catch (e) {
+        say(`No se ha enviado: ${(e as Error).message}`, true, { label: "Abrir", run: () => reopen(snapshot) }, 20000);
+      } finally {
+        pending.current--;
+        updateOutbox(id, null);
+      }
+    },
+    [say, refresh, reopen],
+  );
+  const onSend = useCallback(
+    (payload: Outgoing, snapshot: ComposeSnapshot) => {
+      setRestore(null);
+      leaveCompose();
+      const id = ++outboxId.current;
+      let left = undoSeconds();
+      if (!left) {
+        setOutbox((list) => [...list, { id, left: 0 }]);
+        void sendNow(payload, snapshot, id);
+        return;
+      }
+      pending.current++;
+      const tick = window.setInterval(() => {
+        left--;
+        if (left > 0) return updateOutbox(id, { left });
+        clearInterval(tick);
+        pending.current--;
+        void sendNow(payload, snapshot, id);
+      }, 1000);
+      const undo = () => {
+        clearInterval(tick);
+        pending.current--;
+        updateOutbox(id, null);
+        reopen(snapshot);
+      };
+      setOutbox((list) => [...list, { id, left, undo }]);
+    },
+    [leaveCompose, sendNow, reopen],
+  );
+  // Borradores que se están enviando directamente desde el lector (esperando en la bandeja de salida o saliendo ya).
+  const [pendingDrafts, setPendingDrafts] = useState<Set<string>>(() => new Set());
+  const pendingDraftsRef = useRef<Set<string>>(pendingDrafts);
+  pendingDraftsRef.current = pendingDrafts;
+  const setDraftPending = useCallback((draftId: string, on: boolean) => {
+    setPendingDrafts((prev) => {
+      if (on === prev.has(draftId)) return prev;
+      const next = new Set(prev);
+      if (on) next.add(draftId);
+      else next.delete(draftId);
+      return next;
+    });
+  }, []);
+  const onSendDraft = useCallback(
+    (msg: FullMessage, opts: { removeFromList: boolean; fallbackId?: string }) => {
+      if (pendingDraftsRef.current.has(msg.id)) return;
+      if (!msg.subject.trim() && !confirm("¿Enviar sin asunto?")) return;
+      setDraftPending(msg.id, true);
+      const startRoute = routeRef.current;
+      const idx = opts.removeFromList ? list.items.findIndex((m) => matchesConversation(m, msg.id)) : -1;
+      const item = idx >= 0 ? list.items[idx] : undefined;
+      const next = idx >= 0 ? (list.items[idx + 1] ?? list.items[idx - 1]) : undefined;
+      const wasOpen = item ? matchesConversation(item, startRoute.m) : startRoute.m === msg.id;
+      if (opts.removeFromList) {
+        if (item) list.remove(msg.id);
+        if (wasOpen) go({ ...startRoute, m: matchMedia("(min-width: 761px)").matches ? next?.id : undefined }, true);
+      }
+      const sameView = () => {
+        const cur = routeRef.current;
+        return cur.page === startRoute.page && cur.view === startRoute.view && cur.account === startRoute.account && cur.folder === startRoute.folder && cur.label === startRoute.label && cur.q === startRoute.q && cur.scope === startRoute.scope;
+      };
+      const deliver = async (id: number) => {
+        pending.current++;
+        updateOutbox(id, { left: 0, undo: undefined });
+        try {
+          await api(`/api/messages/${encodeURIComponent(msg.id)}/send`, { method: "POST" });
+          setDraftPending(msg.id, false);
+          if (!opts.removeFromList && routeRef.current.m === msg.id && opts.fallbackId) {
+            go({ ...routeRef.current, m: opts.fallbackId }, true);
+          }
+          say("Enviado", false, undefined, 4000);
+          void refresh(true);
+        } catch (e) {
+          setDraftPending(msg.id, false);
+          if (item && sameView()) list.restore(item, Math.max(idx, 0));
+          say(`No se ha enviado: ${(e as Error).message}`, true, { label: "Editar", run: () => compose(`draft:${msg.id}`) }, 20000);
+        } finally {
+          pending.current--;
+          updateOutbox(id, null);
+        }
+      };
+      const id = ++outboxId.current;
+      let left = undoSeconds();
+      if (!left) {
+        setOutbox((l) => [...l, { id, left: 0 }]);
+        void deliver(id);
+        return;
+      }
+      pending.current++;
+      const tick = window.setInterval(() => {
+        left--;
+        if (left > 0) return updateOutbox(id, { left });
+        clearInterval(tick);
+        pending.current--;
+        void deliver(id);
+      }, 1000);
+      const undo = () => {
+        clearInterval(tick);
+        pending.current--;
+        updateOutbox(id, null);
+        setDraftPending(msg.id, false);
+        if (item && sameView()) list.restore(item, Math.max(idx, 0));
+        if (opts.removeFromList && sameView()) go({ ...routeRef.current, m: msg.id }, true);
+        say("Envío cancelado");
+      };
+      setOutbox((l) => [...l, { id, left, undo }]);
+    },
+    [setDraftPending, list, go, say, refresh, compose],
+  );
+  // Con un envío en espera o en marcha, el navegador avisa antes de cerrar la app.
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => {
+      if (pending.current > 0) e.preventDefault();
+    };
+    addEventListener("beforeunload", warn);
+    return () => removeEventListener("beforeunload", warn);
+  }, []);
+  const inTrash = route.view === "trash" || isSpecial(accounts, route.account, route.folder, "\\Trash");
+  const inArchive = route.view === "archive" || isSpecial(accounts, route.account, route.folder, "\\Archive");
+  const unavailable: SwipeAction[] = [...(inTrash ? (["trash"] as const) : []), ...(inArchive ? (["archive"] as const) : [])];
+
+  /** A la papelera, al archivo, a correo no deseado o de vuelta a la bandeja: se quita de la lista enseguida y, si estaba abierta, se pasa a la siguiente (en escritorio). */
+  const removeTo = useCallback(
+    async (id: string, kind: "trash" | "archive" | "junk" | "not-junk") => {
+      const i = list.items.findIndex((m) => matchesConversation(m, id));
+      const item = list.items[i];
+      const next = list.items[i + 1] ?? list.items[i - 1];
+      const wasOpen = item ? matchesConversation(item, route.m) : route.m === id;
+      list.remove(id);
+      if (wasOpen) go({ ...route, m: matchMedia("(min-width: 761px)").matches ? next?.id : undefined }, true);
+      try {
+        const res = await api<{ undo?: unknown; sender?: string | null }>(`/api/messages/${encodeURIComponent(id)}/${kind}`, {
+          method: "POST",
+          body: { thread: route.view !== "drafts" },
+        });
+        const undo = async () => {
+          setToast(null);
+          if (item) list.restore(item, Math.max(i, 0));
+          try {
+            await api("/api/undo", { method: "POST", body: res.undo });
+            say(kind === "archive" ? "Ha vuelto a la bandeja" : kind === "not-junk" ? "Ha vuelto a Correo no deseado" : "Ha vuelto a su carpeta");
+          } catch (err) {
+            say(`No se ha podido deshacer: ${(err as Error).message}`, true);
+            list.reload();
+          }
+        };
+        const doneText =
+          kind === "trash"
+            ? "Movida a Elementos eliminados"
+            : kind === "archive"
+              ? "Archivada"
+              : kind === "junk"
+                ? res.sender
+                  ? `Movida a Correo no deseado · Los próximos de ${res.sender} irán aquí`
+                  : "Movida a Correo no deseado"
+                : res.sender
+                  ? `Movida a la bandeja de entrada · Los próximos de ${res.sender} irán ahí`
+                  : "Movida a la bandeja de entrada";
+        say(doneText, false, res.undo ? { label: "Deshacer", run: () => void undo() } : undefined, 8000);
+        void refresh();
+      } catch (e) {
+        const verb = kind === "trash" ? "eliminar" : kind === "archive" ? "archivar" : kind === "junk" ? "marcar como no deseado" : "mover a la bandeja";
+        say(`No se ha podido ${verb}: ${(e as Error).message}`, true);
+        list.reload();
+      }
+    },
+    [list, route, go, say, refresh],
+  );
+
+  // Deslizar desde el borde izquierdo abre el menú (o, con un correo abierto en el móvil, vuelve a la lista);
+  // deslizar hacia la izquierda con el menú abierto lo cierra.
+  useEffect(() => {
+    let start: { x: number; y: number; edge: boolean } | null = null;
+    const narrow = () => matchMedia("(max-width: 1099px)").matches;
+    const onStart = (e: TouchEvent) => {
+      const t = e.touches[0];
+      start = t && narrow() && !routeRef.current.c && (navOpen || t.clientX < 28) ? { x: t.clientX, y: t.clientY, edge: !navOpen } : null;
+    };
+    const onMove = (e: TouchEvent) => {
+      const t = e.touches[0];
+      if (!start || !t) return;
+      const dx = t.clientX - start.x;
+      const dy = t.clientY - start.y;
+      if (Math.abs(dy) > 40 && Math.abs(dy) > Math.abs(dx)) start = null;
+      else if (start.edge && dx > 50) {
+        start = null;
+        if (route.m && matchMedia("(max-width: 760px)").matches) go({ ...route, m: undefined });
+        else setNavOpen(true);
+      } else if (!start.edge && dx < -50) {
+        start = null;
+        setNavOpen(false);
+      }
+    };
+    const onEnd = () => (start = null);
+    addEventListener("touchstart", onStart, { passive: true });
+    addEventListener("touchmove", onMove, { passive: true });
+    addEventListener("touchend", onEnd, { passive: true });
+    return () => {
+      removeEventListener("touchstart", onStart);
+      removeEventListener("touchmove", onMove);
+      removeEventListener("touchend", onEnd);
+    };
+  }, [navOpen, route, go]);
+
+  useEffect(() => setNavOpen(false), [route.page, route.view, route.account, route.folder, route.label]);
+  useEffect(() => {
+    document.title = route.page === "settings" ? "Ajustes · Carta" : `${heading} · Carta`;
+  }, [route.page, heading]);
+
+  // Las teclas de siempre: j/k para moverse, u para volver, / para buscar.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (e.metaKey || e.ctrlKey || e.altKey || target.closest("input, textarea, select, [contenteditable], dialog")) return;
+      if (route.page !== "mail" || route.c) return;
+      const i = list.items.findIndex((m) => matchesConversation(m, route.m));
+      if (e.key === "j" || e.key === "k") {
+        const next = list.items[e.key === "j" ? i + 1 : Math.max(i - 1, 0)];
+        if (next) {
+          onSelectMessage(next.messages?.[0]?.id ?? next.id, false);
+          go({ ...route, m: next.id }, true);
+        }
+      } else if (e.key === "u" || e.key === "Escape") {
+        if (route.m) go({ ...route, m: undefined });
+      } else if (e.key === "/") {
+        e.preventDefault();
+        document.querySelector<HTMLInputElement>(".search input")?.focus();
+      } else return;
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [route, list.items, go]);
+
+  return (
+    <div className="frame">
+      <UpdateBanner {...updates} />
+      <div className={`shell ${route.page === "settings" ? "settings-open" : ""} ${route.m || route.c ? "has-message" : ""} ${navOpen ? "nav-open" : ""}`}>
+        <Sidebar data={data} version={updates.info} route={route} go={go} onSync={() => void syncNow()} onClose={() => setNavOpen(false)} onCompose={() => compose("new")} />
+        <div className="scrim" onClick={() => setNavOpen(false)} aria-hidden="true" />
+        {route.page === "settings" ? (
+          <Settings route={route} go={go} mailboxes={data} onChanged={() => void refresh()} onLogout={onLogout} onMenu={() => setNavOpen(true)} theme={theme} setTheme={setTheme} updates={updates} />
+        ) : (
+          <>
+            <MessageList
+              route={route}
+              go={go}
+              title={heading}
+              accounts={accounts}
+              {...list}
+              filters={filters}
+              setFilters={setFilters}
+              onMenu={() => setNavOpen(true)}
+              onRemove={removeTo}
+              unavailable={unavailable}
+              onCompose={() => compose("new")}
+              activeMessage={activeMessage ?? route.m}
+              onSelectMessage={onSelectMessage}
+            />
+            {route.c ? (
+              <Composer key={composeSession.current.key} spec={route.c} defaultAccount={route.account} accounts={accounts} restore={restore} onClose={closeCompose} onSend={onSend} onDraftSaved={onDraftSaved} say={say} />
+            ) : (
+              <Reader
+                route={route}
+                go={go}
+                accounts={accounts}
+                version={version}
+                patch={list.patch}
+                remove={list.remove}
+                reload={list.reload}
+                onRemove={removeTo}
+                onCompose={compose}
+                onSendDraft={onSendDraft}
+                pendingDrafts={pendingDrafts}
+                twb={twb}
+                twbActions={twbActions}
+                say={say}
+                jump={jump}
+                onActiveChange={setActiveMessage}
+              />
+            )}
+          </>
+        )}
+        <TooltipLayer />
+        <div className="toast-stack">
+          {outbox.map((e) => (
+            <div key={e.id} className="toast" role="status">
+              <span>{e.left > 0 ? `Se envía en ${e.left} s` : "Enviando…"}</span>
+              {e.undo && (
+                <button className="toast-action" onClick={e.undo}>
+                  Deshacer
+                </button>
+              )}
+            </div>
+          ))}
+          {toast && (
+            <div className={`toast ${toast.error ? "error" : ""}`} role={toast.error ? "alert" : "status"}>
+              <span>{toast.text}</span>
+              {toast.action && (
+                <button className="toast-action" onClick={toast.action.run}>
+                  {toast.action.label}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

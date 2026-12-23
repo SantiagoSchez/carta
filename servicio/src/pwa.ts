@@ -1,0 +1,982 @@
+// API de la PWA sobre la copia local (con sesión o con el token de administración):
+//
+//   GET    /api/mailboxes                    cuentas (con su color), carpetas, etiquetas, sin leer y sincronización
+//   GET    /api/messages?view=&account=&folder=&label=&q=&unread=&flagged=&attachments=&tome=&mentions=
+//                       &threads=&sort=date|from|subject&asc=&offset=&limit=
+//                                            conversaciones (o correos sueltos con threads=0), fijadas primero
+//   GET    /api/messages/:id                 el correo y su conversación entera, con cuerpos y adjuntos
+//   POST   /api/messages/:id/seen            {seen, thread?}  marca leído o no (con thread, toda la conversación)
+//   POST   /api/messages/:id/flagged         {flagged}
+//   POST   /api/messages/:id/pinned          {pinned}         fija la conversación arriba del todo
+//   POST   /api/messages/:id/trash           {thread?}        a la papelera de su cuenta (con thread, la conversación)
+//   POST   /api/messages/:id/archive         {thread?}        al archivo (en Gmail, quita la etiqueta de la bandeja)
+//   POST   /api/messages/:id/junk            {thread?, remember?}  a Correo no deseado y apunta la regla del remitente
+//   POST   /api/messages/:id/not-junk        {thread?, remember?}  de Correo no deseado a la bandeja de entrada y apunta la regla
+//                                            las cuatro devuelven {undo}: con POST /api/undo {…undo} vuelve todo a su sitio
+//   DELETE /api/messages/:id                 borra un borrador (solo borradores)
+//   POST   /api/messages/:id/send            envía un borrador tal cual (solo borradores)
+//   GET    /api/messages/:id/parts/:part     un adjunto o una imagen incrustada, del servidor (?download=1 para bajarlo)
+//   GET    /api/messages/:id/eml             el correo original en formato .eml (RFC 5322), del servidor
+//   GET    /api/remote-images                remitentes de los que se muestran siempre las imágenes
+//   PUT    /api/remote-images                {address, allowed}
+//   GET    /api/spam-rules                   remitentes/dominios deseados y no deseados
+//   PUT    /api/spam-rules                   {address, kind: trusted|junk|none}
+//   GET    /api/sync, POST /api/sync         estado de la sincronización, y pedir una vuelta ya
+//   GET    /api/compose?mode=new|reply|replyall|forward|draft&id=&account=
+//                                            con qué se abre el editor: destinatarios, asunto, cuerpo con firma y cita
+//   POST   /api/compose/draft                {…lo del editor}  guarda el borrador en el servidor (sustituye al anterior)
+//   POST   /api/compose/send                 {…lo del editor}  envía por SMTP (ver outgoing.ts)
+//   POST   /api/compose/discard              {account, replaces}  descarta: borra el borrador guardado
+//   POST   /api/uploads?filename=            el fichero en el cuerpo: un adjunto para el editor → {id, filename, size}
+//   GET    /api/contacts?q=&limit=           direcciones para autocompletar, de la copia local
+//   GET    /api/twb                          si hay token de twb y qué permite (lo prueba contra twb; ?check=0, sin probarlo)
+//   PUT    /api/twb/token, DELETE …          {token}  guarda el token de twb (de lectura y escritura) o lo quita
+//   GET    /api/twb/targets                  las máquinas de twb, sus carpetas y su agente, para «Abrir en twb»
+//   GET    /api/twb/branches?host&folder&sub las ramas de origin de esa carpeta, para la rama base de un worktree
+//   POST   /api/twb/tasks                    {id, host, folder, sub? | temp, prompt, agent?, skipPermissions?, worktree?, base?,
+//                                            run: queue|now}  ver twb.ts
+//   GET    /api/twb/actions, PUT …           {actions}  los botones de twb de la barra del lector (Ajustes › twb)
+//   POST   /api/twb/actions/:action/run      {id, context?}  lanza el botón sobre ese correo (con contexto adicional opcional)
+//   GET    /api/events                       avisos (Server-Sent Events): «changed» si cambian los correos, «sync» si
+//                                            una cuenta empieza o acaba una vuelta; la PWA se refresca con ellos
+
+import type { ImapFlow } from "imapflow";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { pipeline } from "node:stream/promises";
+import { findAccount, type Account } from "./config.js";
+import { warmSession, withImap } from "./imap.js";
+import { decodeId, type MessageRef } from "./messages.js";
+import type { Context } from "./mcp.js";
+import type { Prefs } from "./prefs.js";
+import { summary, VIEWS, type Sort, type Store, type StoredMessage, type View } from "./store.js";
+import { specialUseOf, type Syncer } from "./sync.js";
+import { composeStart, deleteDraftOnServer, discardDraft, resolveReplacedDraftId, saveDraftFromPwa, sendDraftFromPwa, sendFromPwa, smtpTransport, type ComposeMode, type Outgoing } from "./outgoing.js";
+import { Pgp } from "./pgp.js";
+import type { Contact } from "./store.js";
+import { boolField, field, HttpError, readJson, send } from "./web.js";
+import { actionTask, mailOrigin, parseActions, TaskBody, Twb } from "./twb.js";
+import { z } from "zod";
+
+export interface PwaContext extends Context {
+  store: Store;
+  syncer: Syncer;
+  prefs: Prefs;
+}
+
+export const PALETTE = ["red", "purple", "yellow", "blue", "green", "teal"] as const;
+
+function account(ctx: PwaContext, id: string) {
+  try {
+    return findAccount(ctx.settings, id);
+  } catch (err) {
+    throw new HttpError(404, (err as Error).message);
+  }
+}
+
+function stored(ctx: PwaContext, id: string): { ref: MessageRef; msg: StoredMessage } {
+  let ref: MessageRef;
+  try {
+    ref = decodeId(id);
+  } catch (err) {
+    throw new HttpError(404, (err as Error).message);
+  }
+  let msg = ctx.store.get(ref);
+  if (!msg) {
+    const replaced = resolveReplacedDraftId(id);
+    if (replaced !== id) {
+      ref = decodeId(replaced);
+      msg = ctx.store.get(ref);
+    }
+  }
+  if (!msg) throw new HttpError(404, "Ese correo no está en la copia local (más de 90 días, o se borró o movió)");
+  return { ref, msg };
+}
+
+function full(ctx: PwaContext, msg: StoredMessage) {
+  const remote = ctx.prefs.remoteStatusFor(msg.from?.address);
+  const draft = msg.draft || msg.labels.includes("\\Draft") || ctx.store.folder(msg.account, msg.folder)?.specialUse === "\\Drafts";
+  return {
+    ...summary(msg),
+    draft,
+    cc: msg.cc,
+    messageId: msg.messageId,
+    text: msg.bodyText,
+    html: msg.bodyHtml,
+    attachments: msg.attachments,
+    inline: msg.inline,
+    remoteImages: remote.allowed,
+    remoteImagesRule: remote.allowed ? remote.rule : null,
+    remoteImagesBlocked: remote.blocked,
+  };
+}
+
+function detail(ctx: PwaContext, msg: StoredMessage) {
+  const conversation = ctx.store.conversation(msg);
+  return {
+    ...full(ctx, msg),
+    pinned: ctx.store.pinned(msg),
+    conversation: (conversation.length ? conversation : [msg]).map((m) => full(ctx, m)),
+  };
+}
+
+/** Pone o quita una marca a varios correos: una conexión por cuenta y un bloqueo por carpeta. */
+async function setFlags(ctx: PwaContext, msgs: StoredMessage[], flag: "\\Seen" | "\\Flagged", on: boolean) {
+  const byAccount = new Map<string, StoredMessage[]>();
+  for (const m of msgs) byAccount.set(m.account, [...(byAccount.get(m.account) ?? []), m]);
+  for (const [accountId, list] of byAccount) {
+    await withImap(account(ctx, accountId), ctx.secrets, async (client) => {
+      const byFolder = new Map<string, StoredMessage[]>();
+      for (const m of list) byFolder.set(m.folder, [...(byFolder.get(m.folder) ?? []), m]);
+      for (const [folder, items] of byFolder) {
+        const lock = await client.getMailboxLock(folder);
+        try {
+          const uidValidity = String(client.mailbox && client.mailbox.uidValidity);
+          const valid = items.filter((m) => m.uidValidity === uidValidity);
+          if (!valid.length) throw new HttpError(409, "La carpeta ha cambiado: vuelve a cargar");
+          const uids = valid.map((m) => m.uid).join(",");
+          if (on) await client.messageFlagsAdd(uids, [flag], { uid: true });
+          else await client.messageFlagsRemove(uids, [flag], { uid: true });
+          ctx.store.updateFlags(
+            accountId,
+            folder,
+            valid.map((m) => ({
+              uid: m.uid,
+              seen: flag === "\\Seen" ? on : m.seen,
+              flagged: flag === "\\Flagged" ? on : m.flagged,
+              answered: m.answered,
+              draft: m.draft,
+              labels: m.labels,
+            })),
+          );
+        } finally {
+          lock.release();
+        }
+      }
+    });
+  }
+  return { ok: true, changed: msgs.length };
+}
+
+/** Cómo deshacer una papelera o un archivo: volver a llevar a `to` lo que se movió a `from` (por los UID que dio el
+ *  servidor o, si no los da, por su Message-ID), o devolver la etiqueta de la bandeja de entrada en Gmail. */
+const UndoBody = z.object({
+  moves: z
+    .array(
+      z.object({
+        account: z.string(),
+        from: z.string(),
+        to: z.string(),
+        uidValidity: z.string().nullable(),
+        uids: z.array(z.number().int().positive()),
+        messageIds: z.array(z.string()),
+      }),
+    )
+    .default([]),
+  labels: z.array(z.object({ account: z.string(), folder: z.string(), uidValidity: z.string(), uids: z.array(z.number().int().positive()) })).default([]),
+  spamRule: z.object({ rule: z.string(), prev: z.enum(["trusted", "junk", "none"]) }).optional(),
+});
+type Undo = z.infer<typeof UndoBody>;
+type UndoMove = Undo["moves"][number];
+
+/** Mueve y apunta cómo deshacerlo. `to` dice adónde vuelve cada correo (en Gmail, a la bandeja si estaba en ella). */
+async function moveWithUndo(client: ImapFlow, accountId: string, folder: string, items: StoredMessage[], dest: string, to: (m: StoredMessage) => string): Promise<UndoMove[]> {
+  const res = await client.messageMove(items.map((m) => m.uid).join(","), dest, { uid: true });
+  const map = res ? res.uidMap : undefined;
+  const groups = new Map<string, StoredMessage[]>();
+  for (const m of items) groups.set(to(m), [...(groups.get(to(m)) ?? []), m]);
+  return [...groups].map(([target, list]) => ({
+    account: accountId,
+    from: dest,
+    to: target,
+    uidValidity: map && res && res.uidValidity !== undefined ? String(res.uidValidity) : null,
+    uids: map ? list.map((m) => map.get(m.uid)).filter((u): u is number => !!u) : [],
+    messageIds: list.map((m) => m.messageId).filter((x): x is string => !!x),
+  }));
+}
+
+/** Deshace una papelera o un archivo. */
+async function undoMove(ctx: PwaContext, undo: Undo) {
+  let restored = 0;
+  const touched = new Set<string>();
+  for (const step of undo.moves) {
+    touched.add(step.account);
+    await withImap(account(ctx, step.account), ctx.secrets, async (client) => {
+      const lock = await client.getMailboxLock(step.from);
+      try {
+        let uids = step.uidValidity === String(client.mailbox && client.mailbox.uidValidity) ? step.uids : [];
+        if (!uids.length && step.messageIds.length) {
+          // Sin los UID del servidor: se buscan entre los últimos que han entrado en la carpeta.
+          const exists = client.mailbox ? client.mailbox.exists : 0;
+          const wanted = new Set(step.messageIds);
+          if (exists) {
+            for await (const m of client.fetch(`${Math.max(1, exists - 199)}:*`, { uid: true, envelope: true })) {
+              if (m.envelope?.messageId && wanted.has(m.envelope.messageId)) uids.push(m.uid);
+            }
+          }
+        }
+        if (!uids.length) throw new HttpError(409, "Ya no está donde se movió: búscalo en la papelera o en el archivo");
+        await client.messageMove(uids.join(","), step.to, { uid: true });
+        restored += uids.length;
+      } finally {
+        lock.release();
+      }
+    });
+  }
+  for (const step of undo.labels) {
+    touched.add(step.account);
+    await withImap(account(ctx, step.account), ctx.secrets, async (client) => {
+      const lock = await client.getMailboxLock(step.folder);
+      try {
+        if (String(client.mailbox && client.mailbox.uidValidity) !== step.uidValidity) throw new HttpError(409, "La carpeta ha cambiado: vuelve a cargar");
+        await client.messageFlagsAdd(step.uids.join(","), ["\\Inbox"], { uid: true, useLabels: true });
+        restored += step.uids.length;
+      } finally {
+        lock.release();
+      }
+    });
+  }
+  if (undo.spamRule) {
+    ctx.prefs.setSpamRule(undo.spamRule.rule, undo.spamRule.prev);
+  }
+  for (const id of touched) ctx.syncer.syncSoon(id, 0);
+  return { ok: true, restored };
+}
+
+/**
+ * Lleva a la papelera un correo o su conversación. En Gmail, la conversación entera (como en su web); en las
+ * demás, las copias que están en la misma carpeta que el correo, para no tirar también lo enviado. La papelera
+ * es la que marca el servidor y, si no marca ninguna, la que lo parece por el nombre.
+ */
+async function trash(ctx: PwaContext, id: string, wholeThread: boolean) {
+  const { msg } = stored(ctx, id);
+  const acc = account(ctx, msg.account);
+  const isTrash = (folder: string) => ctx.store.folder(msg.account, folder)?.specialUse === "\\Trash";
+  if (isTrash(msg.folder)) throw new HttpError(400, "Ya está en la papelera");
+  const copies = wholeThread ? ctx.store.threadCopies(msg) : [msg];
+  const targets = copies.filter((m) => !isTrash(m.folder) && (acc.gmail || m.folder === msg.folder));
+  if (!targets.some((m) => m.uid === msg.uid && m.folder === msg.folder)) targets.push(msg);
+
+  const undo: Undo = { moves: [], labels: [] };
+  await withImap(acc, ctx.secrets, async (client) => {
+    const folders = await client.list();
+    const dest = folders.find((f) => f.specialUse === "\\Trash") ?? folders.find((f) => specialUseOf(f, acc) === "\\Trash");
+    if (!dest) throw new HttpError(409, "Esta cuenta no tiene papelera");
+    const byFolder = new Map<string, StoredMessage[]>();
+    for (const m of targets) byFolder.set(m.folder, [...(byFolder.get(m.folder) ?? []), m]);
+    for (const [folder, items] of byFolder) {
+      const lock = await client.getMailboxLock(folder);
+      try {
+        const uidValidity = String(client.mailbox && client.mailbox.uidValidity);
+        const valid = items.filter((m) => m.uidValidity === uidValidity);
+        if (!valid.length) continue;
+        // En Gmail se vuelve a la bandeja de entrada (lo que estaba en ella) o a Todos; en las demás, a su carpeta.
+        undo.moves.push(...(await moveWithUndo(client, msg.account, folder, valid, dest.path, (m) => (acc.gmail && m.labels.includes("\\Inbox") ? "INBOX" : folder))));
+        ctx.store.delete(msg.account, folder, valid.map((m) => m.uid));
+      } finally {
+        lock.release();
+      }
+    }
+  });
+  // La papelera se pone al día en la siguiente vuelta, que se pide ya.
+  ctx.syncer.requestSync();
+  return { ok: true, moved: targets.length, undo };
+}
+
+/**
+ * Archiva un correo o su conversación. En Gmail, archivar es quitar la etiqueta de la bandeja de entrada a todo
+ * el hilo; en las demás, mover a la carpeta de archivo que marca el servidor las copias de la carpeta actual.
+ */
+async function archive(ctx: PwaContext, id: string, wholeThread: boolean) {
+  const { msg } = stored(ctx, id);
+  const acc = account(ctx, msg.account);
+  const copies = wholeThread ? ctx.store.threadCopies(msg) : [msg];
+
+  if (acc.gmail) {
+    const targets = copies.filter((m) => m.labels.includes("\\Inbox"));
+    if (!targets.length) throw new HttpError(400, "Ya está archivada");
+    const undo: Undo = { moves: [], labels: [] };
+    await withImap(acc, ctx.secrets, async (client) => {
+      const byFolder = new Map<string, StoredMessage[]>();
+      for (const m of targets) byFolder.set(m.folder, [...(byFolder.get(m.folder) ?? []), m]);
+      for (const [folder, items] of byFolder) {
+        const lock = await client.getMailboxLock(folder);
+        try {
+          const uidValidity = String(client.mailbox && client.mailbox.uidValidity);
+          const valid = items.filter((m) => m.uidValidity === uidValidity);
+          if (!valid.length) continue;
+          await client.messageFlagsRemove(valid.map((m) => m.uid).join(","), ["\\Inbox"], { uid: true, useLabels: true });
+          undo.labels.push({ account: msg.account, folder, uidValidity, uids: valid.map((m) => m.uid) });
+          ctx.store.updateFlags(
+            msg.account,
+            folder,
+            valid.map((m) => ({ uid: m.uid, seen: m.seen, flagged: m.flagged, answered: m.answered, draft: m.draft, labels: m.labels.filter((l) => l !== "\\Inbox") })),
+          );
+        } finally {
+          lock.release();
+        }
+      }
+    });
+    return { ok: true, moved: targets.length, undo };
+  }
+
+  if (ctx.store.folder(msg.account, msg.folder)?.specialUse === "\\Archive") throw new HttpError(400, "Ya está archivada");
+  const targets = copies.filter((m) => m.folder === msg.folder);
+  const undo: Undo = { moves: [], labels: [] };
+  await withImap(acc, ctx.secrets, async (client) => {
+    const dest = (await client.list()).find((f) => specialUseOf(f, acc) === "\\Archive");
+    if (!dest) throw new HttpError(409, "Esta cuenta no tiene carpeta de archivo");
+    const lock = await client.getMailboxLock(msg.folder);
+    try {
+      const uidValidity = String(client.mailbox && client.mailbox.uidValidity);
+      const valid = targets.filter((m) => m.uidValidity === uidValidity);
+      if (!valid.length) throw new HttpError(409, "La carpeta ha cambiado: vuelve a cargar");
+      undo.moves.push(...(await moveWithUndo(client, msg.account, msg.folder, valid, dest.path, () => msg.folder)));
+      ctx.store.delete(msg.account, msg.folder, valid.map((m) => m.uid));
+    } finally {
+      lock.release();
+    }
+  });
+  ctx.syncer.requestSync();
+  return { ok: true, moved: targets.length, undo };
+}
+
+/** Remitente ajeno al que aplicar la regla de correo deseado / no deseado. */
+function externalSenderOf(ctx: PwaContext, msg: StoredMessage, copies: StoredMessage[]): string | null {
+  const own = new Set(ctx.settings.accounts.map((a) => a.address.toLowerCase()));
+  for (const m of [msg, ...copies]) {
+    const addr = m.from?.address.trim().toLowerCase();
+    if (addr && !own.has(addr)) return addr;
+  }
+  return null;
+}
+
+/**
+ * Marca un correo (o su conversación) como correo no deseado: lo mueve a la carpeta \Junk del servidor y guarda el
+ * remitente para que futuros correos suyos vayan solos a Correo no deseado.
+ */
+async function markJunk(ctx: PwaContext, id: string, wholeThread: boolean, remember: boolean) {
+  const { msg } = stored(ctx, id);
+  const acc = account(ctx, msg.account);
+  const isJunk = (folder: string) => ctx.store.folder(msg.account, folder)?.specialUse === "\\Junk";
+  if (isJunk(msg.folder)) throw new HttpError(400, "Ya está en Correo no deseado");
+  const copies = wholeThread ? ctx.store.threadCopies(msg) : [msg];
+  const targets = copies.filter((m) => !isJunk(m.folder) && (acc.gmail || m.folder === msg.folder));
+  if (!targets.some((m) => m.uid === msg.uid && m.folder === msg.folder)) targets.push(msg);
+
+  const undo: Undo = { moves: [], labels: [] };
+  await withImap(acc, ctx.secrets, async (client) => {
+    const folders = await client.list();
+    const dest = folders.find((f) => f.specialUse === "\\Junk") ?? folders.find((f) => specialUseOf(f, acc) === "\\Junk");
+    if (!dest) throw new HttpError(409, "Esta cuenta no tiene carpeta de Correo no deseado");
+    const byFolder = new Map<string, StoredMessage[]>();
+    for (const m of targets) byFolder.set(m.folder, [...(byFolder.get(m.folder) ?? []), m]);
+    for (const [folder, items] of byFolder) {
+      const lock = await client.getMailboxLock(folder);
+      try {
+        const uidValidity = String(client.mailbox && client.mailbox.uidValidity);
+        const valid = items.filter((m) => m.uidValidity === uidValidity);
+        if (!valid.length) continue;
+        undo.moves.push(...(await moveWithUndo(client, msg.account, folder, valid, dest.path, (m) => (acc.gmail && m.labels.includes("\\Inbox") ? "INBOX" : folder))));
+        ctx.store.delete(msg.account, folder, valid.map((m) => m.uid));
+      } finally {
+        lock.release();
+      }
+    }
+  });
+  let sender: string | null = null;
+  if (remember) {
+    const addr = externalSenderOf(ctx, msg, copies);
+    if (addr) {
+      undo.spamRule = ctx.prefs.setSpamRule(addr, "junk");
+      sender = undo.spamRule.rule;
+    }
+  }
+  ctx.syncer.syncSoon(acc.id, 0);
+  return { ok: true, moved: targets.length, sender, undo };
+}
+
+/**
+ * Saca un correo (o su conversación) de Correo no deseado hacia la bandeja de entrada y guarda el remitente como
+ * deseado para que futuros correos suyos entren en la bandeja de entrada.
+ */
+async function markNotJunk(ctx: PwaContext, id: string, wholeThread: boolean, remember: boolean) {
+  const { msg } = stored(ctx, id);
+  const acc = account(ctx, msg.account);
+  const isJunk = (folder: string) => ctx.store.folder(msg.account, folder)?.specialUse === "\\Junk";
+  if (!isJunk(msg.folder)) throw new HttpError(400, "Ese correo no está en Correo no deseado");
+  const copies = wholeThread ? ctx.store.threadCopies(msg) : [msg];
+  const targets = copies.filter((m) => isJunk(m.folder));
+  if (!targets.some((m) => m.uid === msg.uid && m.folder === msg.folder)) targets.push(msg);
+
+  const undo: Undo = { moves: [], labels: [] };
+  await withImap(acc, ctx.secrets, async (client) => {
+    const folders = await client.list();
+    const dest =
+      folders.find((f) => f.specialUse === "\\Inbox") ??
+      folders.find((f) => specialUseOf(f, acc) === "\\Inbox") ??
+      folders.find((f) => f.path.toUpperCase() === "INBOX");
+    const destPath = dest?.path ?? "INBOX";
+    const byFolder = new Map<string, StoredMessage[]>();
+    for (const m of targets) byFolder.set(m.folder, [...(byFolder.get(m.folder) ?? []), m]);
+    for (const [folder, items] of byFolder) {
+      const lock = await client.getMailboxLock(folder);
+      try {
+        const uidValidity = String(client.mailbox && client.mailbox.uidValidity);
+        const valid = items.filter((m) => m.uidValidity === uidValidity);
+        if (!valid.length) continue;
+        undo.moves.push(...(await moveWithUndo(client, msg.account, folder, valid, destPath, () => folder)));
+        ctx.store.delete(msg.account, folder, valid.map((m) => m.uid));
+      } finally {
+        lock.release();
+      }
+    }
+  });
+  let sender: string | null = null;
+  if (remember) {
+    const addr = externalSenderOf(ctx, msg, copies);
+    if (addr) {
+      undo.spamRule = ctx.prefs.setSpamRule(addr, "trusted");
+      sender = undo.spamRule.rule;
+    }
+  }
+  ctx.syncer.syncSoon(acc.id, 0);
+  return { ok: true, moved: targets.length, sender, undo };
+}
+
+async function deleteDraft(ctx: PwaContext, id: string) {
+  const { ref, msg } = stored(ctx, id);
+  const folder = ctx.store.folder(ref.account, ref.folder);
+  const isDraft = msg.draft || folder?.specialUse === "\\Drafts" || msg.labels.includes("\\Draft");
+  if (!isDraft) throw new HttpError(400, "Desde aquí solo se pueden borrar borradores");
+  const acc = account(ctx, ref.account);
+  await deleteDraftOnServer(ctx, acc, { id, messageId: msg.messageId });
+  ctx.store.delete(ref.account, ref.folder, [ref.uid]);
+  ctx.syncer.syncSoon(acc.id, 500);
+  return { ok: true };
+}
+
+async function streamPart(ctx: PwaContext, id: string, part: string, download: boolean, res: ServerResponse) {
+  const { ref, msg } = stored(ctx, id);
+  const known = [...msg.attachments, ...msg.inline].find((p) => p.part === part);
+  if (!known) throw new HttpError(404, "Ese correo no tiene esa parte");
+  await withImap(account(ctx, ref.account), ctx.secrets, async (client) => {
+    const lock = await client.getMailboxLock(ref.folder, { readOnly: true });
+    try {
+      const dl = await client.download(String(ref.uid), part, { uid: true });
+      if (!("content" in dl) || !dl.content) throw new HttpError(404, "El servidor no tiene esa parte");
+      const name = encodeURIComponent(known.filename);
+      res.writeHead(200, {
+        "Content-Type": known.contentType || "application/octet-stream",
+        "Content-Disposition": `${download ? "attachment" : "inline"}; filename*=UTF-8''${name}`,
+        "Cache-Control": "private, max-age=86400",
+        "X-Content-Type-Options": "nosniff",
+        // Un adjunto HTML o SVG abierto directamente no puede ejecutar nada en este origen.
+        "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox",
+      });
+      await pipeline(dl.content, res);
+    } finally {
+      lock.release();
+    }
+  });
+}
+
+export function accountColor(a: Account, index: number): string {
+  return a.color ?? PALETTE[index % PALETTE.length]!;
+}
+
+function mailboxes(ctx: PwaContext) {
+  const unread = ctx.store.unreadCounts();
+  return {
+    accounts: ctx.settings.accounts.map((a, i) => ({
+      id: a.id,
+      name: a.name,
+      address: a.address,
+      color: accountColor(a, i),
+      gmail: a.gmail,
+      folders: ctx.store.folders(a.id).map((f) => ({ path: f.path, specialUse: f.specialUse })),
+      labels: a.gmail ? ctx.store.labels(a.id) : [],
+      unread: unread[a.id]?.views ?? {},
+      unreadFolders: unread[a.id]?.folders ?? {},
+      totals: unread[a.id]?.totals ?? {},
+    })),
+    sync: ctx.syncer.statuses(),
+  };
+}
+
+const OutgoingBody = z.object({
+  account: z.string(),
+  to: z.array(z.string()).default([]),
+  cc: z.array(z.string()).default([]),
+  bcc: z.array(z.string()).default([]),
+  subject: z.string().default(""),
+  html: z.string(),
+  replyTo: z.string().optional(),
+  forwardOf: z.string().optional(),
+  thread: z.object({ inReplyTo: z.string().nullable(), references: z.string().nullable() }).optional(),
+  attachments: z.array(z.union([z.object({ upload: z.string() }), z.object({ message: z.string(), part: z.string() })])).default([]),
+  replaces: z.object({ id: z.string().nullish(), messageId: z.string().nullish() }).optional(),
+  pgp: z.object({ sign: z.boolean().optional(), encrypt: z.boolean().optional() }).optional(),
+});
+
+function outgoing(body: unknown): Outgoing {
+  const r = OutgoingBody.safeParse(body);
+  if (!r.success) throw new HttpError(400, `Datos del correo no válidos: ${r.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
+  return r.data;
+}
+
+const MODES = new Set<ComposeMode>(["new", "reply", "replyall", "forward", "draft"]);
+
+// Los contactos se recalculan como mucho cada minuto: salen de recorrer toda la copia.
+let contactsCache: { at: number; list: Contact[] } | null = null;
+
+function fold(s: string): string {
+  return s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
+function contacts(ctx: PwaContext, q: string, limit: number): { name: string; address: string }[] {
+  if (!contactsCache || Date.now() - contactsCache.at > 60_000) {
+    contactsCache = { at: Date.now(), list: ctx.store.contacts(ctx.settings.accounts.map((a) => a.address)) };
+  }
+  const words = fold(q).split(/\s+/).filter(Boolean);
+  const match = (c: Contact) => {
+    const hay = fold(`${c.name} ${c.address}`);
+    return words.every((w) => hay.includes(w));
+  };
+  // Primero los que empiezan por lo escrito (nombre, apellido o dirección); dentro, los de más trato y más recientes.
+  const starts = (c: Contact) => (words[0] && fold(`${c.name} ${c.address}`).split(/[\s@.<>]+/).some((t) => t.startsWith(words[0]!)) ? 1 : 0);
+  return contactsCache.list
+    .filter(match)
+    .sort((a, b) => starts(b) - starts(a) || b.score - a.score || b.last - a.last)
+    .slice(0, limit)
+    .map(({ name, address }) => ({ name, address }));
+}
+
+const VIEW_NAMES = new Set(Object.keys(VIEWS));
+const SORTS = new Set(["date", "from", "subject"]);
+
+/** Atiende la petición si es de la PWA; devuelve false si la ruta no es suya. */
+// Avisos a las PWA abiertas. Los cambios llegan a ráfagas (una vuelta inserta por lotes): se juntan en uno cada 300 ms.
+// Cada 25 s va un comentario para que ni Cloudflare ni el navegador den la conexión por muerta.
+const streams = new Set<ServerResponse>();
+const queued = new Map<string, NodeJS.Timeout>();
+let wired = false;
+
+function broadcast(event: string): void {
+  if (queued.has(event)) return;
+  const t = setTimeout(() => {
+    queued.delete(event);
+    for (const res of streams) res.write(`event: ${event}\ndata: {}\n\n`);
+  }, 300);
+  t.unref();
+  queued.set(event, t);
+}
+
+function openEvents(ctx: PwaContext, req: IncomingMessage, res: ServerResponse): void {
+  if (!wired) {
+    wired = true;
+    ctx.store.subscribe(() => broadcast("changed"));
+    ctx.syncer.subscribe(() => broadcast("sync"));
+    setInterval(() => {
+      for (const r of streams) r.write(": ping\n\n");
+    }, 25_000).unref();
+  }
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-cache, no-transform",
+    Connection: "keep-alive",
+    "X-Accel-Buffering": "no",
+  });
+  res.write("retry: 5000\n\n");
+  streams.add(res);
+  req.on("close", () => streams.delete(res));
+}
+
+/** Nombre de fichero seguro acabado en .eml a partir del asunto del correo. */
+export function emlFilename(subject: string): string {
+  const cleaned = subject
+    .replace(/[\x00-\x1f\x7f<>:"/\\|?*]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^\.+|\.+$/g, "")
+    .trim()
+    .replace(/\.eml$/i, "")
+    .slice(0, 100)
+    .trim()
+    .replace(/\.+$/g, "");
+  return `${cleaned || "correo"}.eml`;
+}
+
+function asciiFilename(name: string): string {
+  const safe = name
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/[^\x20-\x7e]/g, "")
+    .replace(/["\\]/g, "")
+    .trim();
+  return safe && safe !== ".eml" ? safe : "correo.eml";
+}
+
+/** Descarga el RFC 5322 completo de un correo desde IMAP (para .eml, verificar firmas PGP o descifrar al vuelo). */
+async function fetchRawMessage(ctx: PwaContext, ref: MessageRef): Promise<Buffer> {
+  return withImap(account(ctx, ref.account), ctx.secrets, async (client) => {
+    const lock = await client.getMailboxLock(ref.folder, { readOnly: true });
+    try {
+      if (String(client.mailbox && client.mailbox.uidValidity) !== ref.uidValidity) {
+        throw new HttpError(409, "La carpeta ha cambiado: vuelve a cargar");
+      }
+      const m = await client.fetchOne(String(ref.uid), { uid: true, source: true }, { uid: true });
+      if (!m || !m.source) throw new HttpError(404, "El correo ya no está en el servidor");
+      return Buffer.from(m.source);
+    } finally {
+      lock.release();
+    }
+  });
+}
+
+export async function handlePwa(ctx: PwaContext, req: IncomingMessage, res: ServerResponse, path: string, url: URL): Promise<boolean> {
+  const method = req.method ?? "GET";
+  const parts = path.split("/").filter(Boolean).slice(1).map(decodeURIComponent); // sin «api»
+  const [resource, id, sub, arg, extra] = parts;
+  const ok = (body: unknown) => {
+    send(res, 200, body);
+    return true;
+  };
+
+  if (resource === "mailboxes" && !id && method === "GET") return ok(mailboxes(ctx));
+  if (resource === "undo" && !id && method === "POST") {
+    const body = UndoBody.safeParse(await readJson(req, 200_000));
+    if (!body.success) throw new HttpError(400, "No se sabe qué deshacer");
+    return ok(await undoMove(ctx, body.data));
+  }
+  if (resource === "events" && !id && method === "GET") {
+    openEvents(ctx, req, res);
+    return true;
+  }
+  if (resource === "sync" && !id) {
+    if (method === "POST") ctx.syncer.requestSync();
+    return ok({ accounts: ctx.syncer.statuses(), stats: ctx.store.stats() });
+  }
+  if (resource === "remote-images" && !id) {
+    if (method === "PUT") {
+      const body = (await readJson(req, 10_000)) as { address?: unknown; allowed?: unknown; blocked?: unknown } | undefined;
+      try {
+        const addr = field(body, "address");
+        if (typeof body?.blocked === "boolean") ctx.prefs.setBlockedRemoteImages(addr, body.blocked);
+        else ctx.prefs.setRemoteImages(addr, boolField(body, "allowed"));
+      } catch (err) {
+        if (err instanceof HttpError) throw err;
+        throw new HttpError(400, (err as Error).message);
+      }
+    } else if (method !== "GET") return false;
+    return ok({ addresses: ctx.prefs.remoteImages(), blocked: ctx.prefs.blockedRemoteImages() });
+  }
+  if (resource === "spam-rules" && !id) {
+    if (method === "PUT") {
+      const body = (await readJson(req, 10_000)) as { address?: unknown; kind?: unknown } | undefined;
+      const kind = body?.kind;
+      if (kind !== "trusted" && kind !== "junk" && kind !== "none") throw new HttpError(400, "El tipo debe ser trusted, junk o none");
+      try {
+        ctx.prefs.setSpamRule(field(body, "address"), kind);
+      } catch (err) {
+        if (err instanceof HttpError) throw err;
+        throw new HttpError(400, (err as Error).message);
+      }
+    } else if (method !== "GET") return false;
+    return ok({ trusted: ctx.prefs.trustedSenders(), junk: ctx.prefs.junkSenders() });
+  }
+  if (resource === "compose") {
+    if (!id && method === "GET") {
+      const p = url.searchParams;
+      const mode = (p.get("mode") ?? "new") as ComposeMode;
+      if (!MODES.has(mode)) throw new HttpError(400, `Modo desconocido: ${mode}`);
+      return ok(await composeStart(ctx, mode, p.get("id") ?? undefined, p.get("account") ?? undefined));
+    }
+    if (id === "draft" && method === "POST") return ok(await saveDraftFromPwa(ctx, outgoing(await readJson(req))));
+    if (id === "discard" && method === "POST") {
+      const body = OutgoingBody.pick({ account: true, replaces: true }).safeParse(await readJson(req, 10_000));
+      if (!body.success) throw new HttpError(400, "Faltan la cuenta o el borrador");
+      return ok(await discardDraft(ctx, body.data.account, body.data.replaces));
+    }
+    if (id === "send" && method === "POST") {
+      const r = await sendFromPwa(ctx, outgoing(await readJson(req)), smtpTransport(ctx));
+      return ok({ ok: r.ok, messageId: r.messageId });
+    }
+    return false;
+  }
+  if (resource === "uploads" && !id && method === "POST") {
+    const filename = url.searchParams.get("filename") ?? "";
+    const { id: uploadId } = ctx.uploads.create(filename);
+    const up = await ctx.uploads.receive(uploadId, req);
+    return ok({ id: up.id, filename: up.filename, size: up.size });
+  }
+  if (resource === "contacts" && !id && method === "GET") {
+    const limit = Math.min(Math.max(Number(url.searchParams.get("limit") ?? 8), 1), 50);
+    return ok({ contacts: contacts(ctx, url.searchParams.get("q") ?? "", limit) });
+  }
+  if (resource === "pgp") {
+    const pgp = new Pgp(ctx.dataDir, ctx.secrets, ctx.prefs);
+    if (!id && method === "GET") {
+      const ownEntries = await Promise.all(ctx.settings.accounts.map(async (a) => [a.id, await pgp.ownKeyInfo(a.id)] as const));
+      return ok({ accounts: Object.fromEntries(ownEntries), contacts: await pgp.listContactKeys() });
+    }
+    if (id === "own" && sub) {
+      const acc = account(ctx, sub);
+      if (arg === "generate" && method === "POST") {
+        const body = (await readJson(req, 10_000)) as { passphrase?: unknown } | undefined;
+        const pass = typeof body?.passphrase === "string" ? body.passphrase : undefined;
+        const info = await pgp.generateOwnKey(acc, pass);
+        console.log(`Clave PGP generada para «${acc.id}» (${info.fingerprint.slice(-16)})`);
+        return ok(info);
+      }
+      if (arg === "import" && method === "POST") {
+        const body = (await readJson(req, 500_000)) as { armored?: unknown; passphrase?: unknown } | undefined;
+        const armored = field(body, "armored");
+        const pass = typeof body?.passphrase === "string" ? body.passphrase : undefined;
+        const info = await pgp.importOwnKey(acc.id, armored, pass);
+        console.log(`Clave PGP importada para «${acc.id}» (${info.fingerprint.slice(-16)})`);
+        return ok(info);
+      }
+      if (arg === "prefs" && method === "PUT") {
+        const signByDefault = boolField(await readJson(req, 10_000), "signByDefault");
+        ctx.prefs.setPgpSignByDefault(acc.id, signByDefault);
+        return ok({ ok: true, signByDefault });
+      }
+      if (arg === "export" && method === "GET") {
+        const includePrivate = url.searchParams.get("private") === "1";
+        const exp = await pgp.exportOwnKey(acc.id, includePrivate);
+        if (url.searchParams.get("download") === "1") {
+          res.writeHead(200, {
+            "Content-Type": "application/pgp-keys; charset=utf-8",
+            "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(exp.filename)}`,
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+          });
+          res.end(exp.armored);
+          return true;
+        }
+        return ok(exp);
+      }
+      if (arg === "publish" && method === "POST") {
+        const r = await pgp.publishToKeyserver(acc);
+        console.log(`Clave PGP de «${acc.id}» publicada en keys.openpgp.org (${r.verificationRequested.length} pendientes de verificar)`);
+        return ok(r);
+      }
+      if (arg === "wkd" && method === "GET") {
+        const { info, binary } = await pgp.wkdExport(acc);
+        if (url.searchParams.get("download") === "1") {
+          res.writeHead(200, {
+            "Content-Type": "application/octet-stream",
+            "Content-Disposition": `attachment; filename="${info.hash}"`,
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+          });
+          res.end(binary);
+          return true;
+        }
+        return ok(info);
+      }
+      if (arg === "wkd-check" && method === "POST") {
+        return ok(await pgp.checkWkd(acc));
+      }
+      if (!arg && method === "DELETE") {
+        pgp.deleteOwnKey(acc.id);
+        console.log(`Clave PGP eliminada para «${acc.id}»`);
+        return ok({ ok: true });
+      }
+      return false;
+    }
+    if (id === "contacts") {
+      if (sub === "import" && method === "POST") {
+        const armored = field(await readJson(req, 500_000), "armored");
+        return ok({ imported: await pgp.importContactKeys(armored, "manual") });
+      }
+      if (sub === "lookup" && method === "POST") {
+        const email = field(await readJson(req, 10_000), "email");
+        return ok({ found: await pgp.lookupRemoteKey(email, true) });
+      }
+      if (sub && !arg && method === "DELETE") {
+        if (!pgp.deleteContactKey(sub)) throw new HttpError(404, "Esa clave pública no está en el llavero");
+        return ok({ ok: true });
+      }
+      return false;
+    }
+    if (id === "check" && method === "POST") {
+      const body = (await readJson(req, 50_000)) as { recipients?: unknown; lookup?: unknown } | undefined;
+      const recipients = Array.isArray(body?.recipients) ? body.recipients.filter((x): x is string => typeof x === "string") : [];
+      const lookup = body?.lookup !== false;
+      const { check } = await pgp.resolveRecipientKeys(recipients, lookup);
+      return ok(check);
+    }
+    return false;
+  }
+  if (resource === "twb") {
+    const twb = new Twb(ctx.secrets);
+    if (!id && method === "GET") return ok(url.searchParams.get("check") === "0" ? twb.configured() : await twb.status());
+    if (id === "token" && method === "PUT") return ok(await twb.setToken(field(await readJson(req, 10_000), "token")));
+    if (id === "token" && method === "DELETE") {
+      twb.clearToken();
+      return ok(await twb.status());
+    }
+    if (id === "targets" && method === "GET") return ok(await twb.targets());
+    if (id === "actions" && !sub) {
+      if (method === "PUT") ctx.prefs.setTwbActions(parseActions(((await readJson(req, 200_000)) as { actions?: unknown } | undefined)?.actions));
+      else if (method !== "GET") return false;
+      return ok({ actions: ctx.prefs.twbActions() });
+    }
+    if (id === "actions" && sub && arg === "run" && method === "POST") {
+      const action = ctx.prefs.twbActions().find((a) => a.id === sub);
+      if (!action) throw new HttpError(404, "Ese botón ya no existe: vuelve a cargar");
+      const body = await readJson(req, 100_000);
+      const messageId = field(body, "id");
+      const rawContext = (body as { context?: unknown } | undefined)?.context;
+      if (rawContext !== undefined && typeof rawContext !== "string") throw new HttpError(400, "El contexto tiene que ser texto");
+      const { msg } = stored(ctx, messageId);
+      return ok(await twb.addTask(mailOrigin(messageId, msg, account(ctx, msg.account).address), actionTask(action, messageId, rawContext)));
+    }
+    if (id === "branches" && method === "GET") {
+      const q = url.searchParams;
+      const host = q.get("host");
+      const folder = q.get("folder");
+      if (!host || !folder) throw new HttpError(400, "Faltan la máquina o la carpeta");
+      return ok(await twb.branches(host, folder, q.get("sub") || undefined));
+    }
+    if (id === "tasks" && method === "POST") {
+      const body = TaskBody.safeParse(await readJson(req, 100_000));
+      if (!body.success) {
+        // Los mensajes propios (worktree, prompt) en español; los de zod, por defecto, no.
+        const custom = body.error.issues.find((i) => i.code === "custom");
+        throw new HttpError(400, custom?.message ?? "Faltan la máquina, la carpeta o el correo");
+      }
+      const { msg } = stored(ctx, body.data.id);
+      return ok(await twb.addTask(mailOrigin(body.data.id, msg, account(ctx, msg.account).address), body.data));
+    }
+    return false;
+  }
+  if (resource !== "messages") return false;
+
+  if (!id && method === "GET") {
+    const p = url.searchParams;
+    const flag = (k: string) => p.get(k) === "1";
+    const view = p.get("view") ?? undefined;
+    if (view && !VIEW_NAMES.has(view)) throw new HttpError(400, `Vista desconocida: ${view}`);
+    const sort = p.get("sort") ?? "date";
+    if (!SORTS.has(sort)) throw new HttpError(400, `Orden desconocido: ${sort}`);
+    const asc = p.get("asc");
+    return ok({
+      messages: ctx.store.list({
+        view: view as View | undefined,
+        account: p.get("account") ?? undefined,
+        folder: p.get("folder") ?? undefined,
+        label: p.get("label") ?? undefined,
+        q: p.get("q") ?? undefined,
+        unread: flag("unread"),
+        flagged: flag("flagged"),
+        attachments: flag("attachments"),
+        toMe: flag("tome"),
+        mentions: flag("mentions"),
+        me: Object.fromEntries(ctx.settings.accounts.map((a) => [a.id, a.address])),
+        threads: p.get("threads") !== "0",
+        sort: sort as Sort,
+        ascending: asc === null ? undefined : asc === "1",
+        offset: Number(p.get("offset") ?? 0),
+        limit: Number(p.get("limit") ?? 50),
+      }),
+    });
+  }
+  if (!id) return false;
+  if (!sub && method === "GET") {
+    const { msg } = stored(ctx, id);
+    // Quien abre un correo suele responderlo, marcarlo o moverlo: la conexión con su servidor, ya abierta.
+    warmSession(account(ctx, msg.account), ctx.secrets);
+    return ok(detail(ctx, msg));
+  }
+  if (!sub && method === "DELETE") return ok(await deleteDraft(ctx, id));
+  if (sub === "send" && !arg && method === "POST") {
+    const r = await sendDraftFromPwa(ctx, id, smtpTransport(ctx));
+    return ok({ ok: r.ok, messageId: r.messageId });
+  }
+  if (sub === "trash" && method === "POST") {
+    const body = await readJson(req);
+    return ok(await trash(ctx, id, (body as { thread?: unknown }).thread === true));
+  }
+  if (sub === "archive" && method === "POST") {
+    const body = await readJson(req);
+    return ok(await archive(ctx, id, (body as { thread?: unknown }).thread === true));
+  }
+  if (sub === "junk" && method === "POST") {
+    const body = (await readJson(req)) as { thread?: unknown; remember?: unknown };
+    return ok(await markJunk(ctx, id, body.thread === true, body.remember !== false));
+  }
+  if (sub === "not-junk" && method === "POST") {
+    const body = (await readJson(req)) as { thread?: unknown; remember?: unknown };
+    return ok(await markNotJunk(ctx, id, body.thread === true, body.remember !== false));
+  }
+  if (sub === "seen" && method === "POST") {
+    const body = await readJson(req);
+    const seen = boolField(body, "seen");
+    const { msg } = stored(ctx, id);
+    const all = (body as { thread?: unknown }).thread === true ? ctx.store.conversation(msg) : [msg];
+    const targets = all.filter((m) => m.seen !== seen);
+    return ok(targets.length ? await setFlags(ctx, targets, "\\Seen", seen) : { ok: true, changed: 0 });
+  }
+  if (sub === "flagged" && method === "POST") {
+    const flagged = boolField(await readJson(req), "flagged");
+    return ok(await setFlags(ctx, [stored(ctx, id).msg], "\\Flagged", flagged));
+  }
+  if (sub === "pinned" && method === "POST") {
+    const pinned = boolField(await readJson(req), "pinned");
+    const { msg } = stored(ctx, id);
+    const ids = [msg.messageId, ...ctx.store.conversation(msg).map((m) => m.messageId)].filter((x): x is string => !!x);
+    if (!ids.length) throw new HttpError(400, "Ese correo no tiene Message-ID: no se puede fijar");
+    ctx.prefs.setPinned(msg.account, [...new Set(ids)], pinned);
+    ctx.store.setPins(ctx.prefs.pins());
+    return ok({ ok: true, pinned });
+  }
+  if (sub === "parts" && arg && method === "GET") {
+    await streamPart(ctx, id, arg, url.searchParams.get("download") === "1", res);
+    return true;
+  }
+  if (sub === "eml" && !arg && method === "GET") {
+    const { ref, msg } = stored(ctx, id);
+    const raw = await fetchRawMessage(ctx, ref);
+    const filename = emlFilename(msg.subject);
+    res.writeHead(200, {
+      "Content-Type": "message/rfc822",
+      "Content-Length": String(raw.length),
+      "Content-Disposition": `attachment; filename="${asciiFilename(filename)}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+    });
+    res.end(raw);
+    return true;
+  }
+  if (sub === "pgp" && !arg && method === "POST") {
+    const body = (await readJson(req, 10_000).catch(() => ({}))) as { lookup?: unknown } | undefined;
+    const { ref, msg } = stored(ctx, id);
+    const raw = await fetchRawMessage(ctx, ref);
+    const pgp = new Pgp(ctx.dataDir, ctx.secrets, ctx.prefs);
+    const { result } = await pgp.inspectRawMessage(raw, { senderEmail: msg.from?.address, lookup: body?.lookup === true });
+    return ok(result);
+  }
+  if (sub === "pgp" && arg === "attachments" && extra !== undefined && method === "GET") {
+    const index = Number(extra);
+    if (!Number.isInteger(index) || index < 0) throw new HttpError(400, "Índice de adjunto no válido");
+    const { ref, msg } = stored(ctx, id);
+    const raw = await fetchRawMessage(ctx, ref);
+    const pgp = new Pgp(ctx.dataDir, ctx.secrets, ctx.prefs);
+    const { attachments } = await pgp.inspectRawMessage(raw, { senderEmail: msg.from?.address });
+    const att = attachments[index];
+    if (!att) throw new HttpError(404, "Ese adjunto descifrado no existe");
+    res.writeHead(200, {
+      "Content-Type": att.contentType || "application/octet-stream",
+      "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(att.filename)}`,
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox",
+    });
+    res.end(att.content);
+    return true;
+  }
+  return false;
+}
