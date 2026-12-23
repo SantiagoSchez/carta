@@ -61,6 +61,7 @@
 
 - **Bandeja unificada** de todas las cuentas, y cada cuenta con sus carpetas y etiquetas.
 - **Conversaciones** agrupadas por fecha, que se despliegan en la propia lista, con tus respuestas dentro del hilo.
+- **Reacciones** de Gmail y de Outlook que llegan por correo, como emojis bajo el mensaje al que responden.
 - **Búsqueda instantánea** sobre la copia local, con `de:`, `para:`, `asunto:` y `tiene:adjuntos`.
 - **Al momento**: el servidor vigila cada bandeja de entrada y la lista se refresca sola, sin recargar.
 - **Imágenes de fuera bloqueadas** hasta que las pides: una vez, siempre para ese remitente o para todo su dominio.

@@ -12,6 +12,7 @@ import { simpleParser } from "mailparser";
 import type { Account, Settings } from "./config.js";
 import { NON_MAIL, specialUseOf, withConnection } from "./imap.js";
 import type { Prefs } from "./prefs.js";
+import { GMAIL_REACTION, gmailReaction, outlookReaction, reactionText, type Reaction } from "./reactions.js";
 import type { SecretStore } from "./secrets.js";
 import type { Address, FlagState, PartRef, PgpKind, Store, StoredMessage } from "./store.js";
 
@@ -399,12 +400,17 @@ export async function downloadMessages(client: ImapFlow, account: Account, folde
     { uid: true },
   );
   const small = metas.filter((m) => (m.size ?? 0) <= SMALL).map((m) => m.uid);
-  const bodies = new Map<number, { text?: string; html?: string }>();
+  const bodies = new Map<number, { text?: string; html?: string; reaction?: Reaction | null }>();
   if (small.length) {
     for await (const m of client.fetch(uidRange(small), { uid: true, source: true }, { uid: true })) {
       if (!m.source) continue;
       const parsed = await simpleParser(m.source, { skipImageLinks: true, skipTextToHtml: true, skipTextLinks: true });
-      bodies.set(m.uid, { text: parsed.text || undefined, html: typeof parsed.html === "string" ? parsed.html : undefined });
+      const reaction = parsed.attachments.find((a) => a.contentType === GMAIL_REACTION && a.contentDisposition !== "attachment");
+      bodies.set(m.uid, {
+        text: parsed.text || undefined,
+        html: typeof parsed.html === "string" ? parsed.html : undefined,
+        reaction: reaction ? gmailReaction(reaction.content) : null,
+      });
     }
   }
   const out: StoredMessage[] = [];
@@ -426,6 +432,7 @@ export async function downloadMessages(client: ImapFlow, account: Account, folde
       structure.pgp ??
       (text.includes("-----BEGIN PGP MESSAGE-----") ? "encrypted" : text.includes("-----BEGIN PGP SIGNED MESSAGE-----") ? "signed" : null);
     const env = m.envelope;
+    const reaction = env?.inReplyTo && !pgp && !structure.attachments.length ? (body.reaction ?? outlookReaction(body.html, htmlToText)) : null;
     const date = m.internalDate ?? env?.date;
     out.push({
       account: account.id,
@@ -442,12 +449,13 @@ export async function downloadMessages(client: ImapFlow, account: Account, folde
       subject: env?.subject ?? "",
       ...flagState(m, inDraftsFolder), // uid y marcas
       size: m.size ?? 0,
-      snippet: pgp === "encrypted" ? "Correo cifrado con PGP" : snippetOf(text),
+      snippet: pgp === "encrypted" ? "Correo cifrado con PGP" : reaction ? reactionText(reaction) : snippetOf(text),
       bodyText: structure.pgp === "encrypted" ? "" : text,
       bodyHtml: structure.pgp === "encrypted" ? null : (body.html ?? null),
       attachments: structure.attachments,
       inline: structure.inline,
       pgp,
+      reaction,
     });
   }
   return out;

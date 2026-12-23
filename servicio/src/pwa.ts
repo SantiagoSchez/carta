@@ -4,7 +4,7 @@
 //   GET    /api/messages?view=&account=&folder=&label=&q=&unread=&flagged=&attachments=&tome=&mentions=
 //                       &threads=&sort=date|from|subject&asc=&offset=&limit=
 //                                            conversaciones (o correos sueltos con threads=0), fijadas primero
-//   GET    /api/messages/:id                 el correo y su conversación entera, con cuerpos y adjuntos
+//   GET    /api/messages/:id                 el correo y su conversación entera, con cuerpos, adjuntos y las reacciones a cada uno
 //   POST   /api/messages/:id/seen            {seen, thread?}  marca leído o no (con thread, toda la conversación)
 //   POST   /api/messages/:id/flagged         {flagged}
 //   POST   /api/messages/:id/pinned          {pinned}         fija la conversación arriba del todo
@@ -45,10 +45,11 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
 import { findAccount, type Account } from "./config.js";
 import { warmSession, withImap } from "./imap.js";
-import { decodeId, type MessageRef } from "./messages.js";
+import { decodeId, encodeId, type MessageRef } from "./messages.js";
 import type { Context } from "./mcp.js";
 import type { Prefs } from "./prefs.js";
-import { summary, VIEWS, type Sort, type Store, type StoredMessage, type View } from "./store.js";
+import { foldReactions } from "./reactions.js";
+import { refOf, summary, VIEWS, type Sort, type Store, type StoredMessage, type View } from "./store.js";
 import { specialUseOf, type Syncer } from "./sync.js";
 import { composeStart, deleteDraftOnServer, discardDraft, resolveReplacedDraftId, saveDraftFromPwa, sendDraftFromPwa, sendFromPwa, smtpTransport, type ComposeMode, type Outgoing } from "./outgoing.js";
 import { Pgp } from "./pgp.js";
@@ -112,10 +113,14 @@ function full(ctx: PwaContext, msg: StoredMessage) {
 
 function detail(ctx: PwaContext, msg: StoredMessage) {
   const conversation = ctx.store.conversation(msg);
+  const { messages, reactions } = foldReactions(conversation.length ? conversation : [msg]);
   return {
     ...full(ctx, msg),
     pinned: ctx.store.pinned(msg),
-    conversation: (conversation.length ? conversation : [msg]).map((m) => full(ctx, m)),
+    conversation: messages.map((m) => ({
+      ...full(ctx, m),
+      reactions: (reactions.get(m) ?? []).map((r) => ({ id: encodeId(refOf(r)), emoji: r.reaction!.emoji!, from: r.from, date: new Date(r.date).toISOString() })),
+    })),
   };
 }
 

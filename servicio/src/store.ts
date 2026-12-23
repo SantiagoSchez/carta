@@ -10,9 +10,11 @@
 // bajaron antes, de más reciente a más antiguo), esos pasan a su hilo.
 
 import Database from "better-sqlite3";
+import { convert } from "html-to-text";
 import { encodeId, type MessageRef } from "./messages.js";
+import { foldReactions, outlookReaction, reactionText, type Reaction } from "./reactions.js";
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 export type PgpKind = "signed" | "encrypted";
 
@@ -66,6 +68,8 @@ export interface StoredMessage {
   inline: PartRef[];
   /** Correo PGP/MIME o inline: «signed» o «encrypted». */
   pgp?: PgpKind | null;
+  /** El correo es una reacción de Gmail o de Outlook a otro. */
+  reaction?: Reaction | null;
 }
 
 export interface FlagState {
@@ -214,6 +218,7 @@ CREATE TABLE IF NOT EXISTS messages (
   attachments_json TEXT NOT NULL DEFAULT '[]',
   inline_json TEXT NOT NULL DEFAULT '[]',
   pgp TEXT,
+  reaction TEXT,
   UNIQUE (account, folder, uid)
 );
 CREATE INDEX IF NOT EXISTS messages_by_date ON messages (date DESC);
@@ -310,6 +315,9 @@ export class Store {
         UPDATE messages SET pgp = 'signed'
          WHERE pgp IS NULL AND (attachments_json LIKE '%application/pgp-signature%' OR body_text LIKE '%-----BEGIN PGP SIGNED MESSAGE-----%');
       `);
+    }
+    if (version === 2 || version === 3) {
+      this.addReactions();
       this.db.pragma(`user_version = ${SCHEMA_VERSION}`);
     } else if (version !== SCHEMA_VERSION) {
       // Esquema viejo: es una caché, se tira y se vuelve a bajar.
@@ -326,6 +334,18 @@ export class Store {
            OR EXISTS (SELECT 1 FROM folders f WHERE f.account = messages.account AND f.path = messages.folder AND f.special_use = '\\Drafts')
          );
     `);
+  }
+
+  /** Migración sin tirar la copia: las reacciones de Outlook ya bajadas se ven en su HTML; las de Gmail no se guardaban. */
+  private addReactions(): void {
+    const cols = this.db.pragma("table_info(messages)") as { name: string }[];
+    if (!cols.some((c) => c.name === "reaction")) this.db.exec("ALTER TABLE messages ADD COLUMN reaction TEXT");
+    const rows = this.db.prepare("SELECT rowid, body_html FROM messages WHERE in_reply_to IS NOT NULL AND body_html LIKE '%/assets/reaction/%'").all() as { rowid: number; body_html: string }[];
+    const set = this.db.prepare("UPDATE messages SET reaction = ?, snippet = ? WHERE rowid = ?");
+    for (const r of rows) {
+      const reaction = outlookReaction(r.body_html, (html) => convert(html, { wordwrap: false }));
+      if (reaction) set.run(JSON.stringify(reaction), reactionText(reaction), r.rowid);
+    }
   }
 
   close(): void {
@@ -416,10 +436,10 @@ export class Store {
     const ins = this.db.prepare(
       `INSERT OR REPLACE INTO messages (account, folder, uid_validity, uid, message_id, in_reply_to, refs, thread_id, date,
          from_json, to_json, cc_json, subject, seen, flagged, answered, draft, labels, size, snippet, body_text, body_html,
-         attachments_json, inline_json, pgp)
+         attachments_json, inline_json, pgp, reaction)
        VALUES (@account, @folder, @uidValidity, @uid, @messageId, @inReplyTo, @references, @threadId, @date, @fromJson,
          @toJson, @ccJson, @subject, @seen, @flagged, @answered, @draft, @labelsJson, @size, @snippet, @bodyText,
-         @bodyHtml, @attachmentsJson, @inlineJson, @pgp)`,
+         @bodyHtml, @attachmentsJson, @inlineJson, @pgp, @reactionJson)`,
     );
     const delFts = this.db.prepare("DELETE FROM messages_fts WHERE rowid = ?");
     const insFts = this.db.prepare("INSERT INTO messages_fts (rowid, subject, sender, recipients, body) VALUES (?, ?, ?, ?, ?)");
@@ -441,6 +461,8 @@ export class Store {
           attachmentsJson: JSON.stringify(m.attachments),
           inlineJson: JSON.stringify(m.inline),
           pgp: m.pgp ?? null,
+          reaction: null, // better-sqlite3 no admite objetos entre los parámetros
+          reactionJson: m.reaction ? JSON.stringify(m.reaction) : null,
         });
         // Los que ya colgaban de este correo (llegaron antes) pasan a su hilo.
         if (!m.gmThreadId && m.messageId && m.messageId !== threadId) adopt.run(threadId, m.account, m.messageId);
@@ -640,7 +662,7 @@ export class Store {
     if (threads) params.push(me);
     const rows = this.db.prepare(sql).all(...params) as Row[];
     const threadStmt = this.db.prepare(
-      `SELECT x.account, x.folder, x.uid_validity, x.uid, x.message_id, x.date, x.from_json,
+      `SELECT x.account, x.folder, x.uid_validity, x.uid, x.message_id, x.in_reply_to, x.date, x.from_json, x.to_json, x.cc_json, x.reaction,
               x.seen, x.flagged, x.answered, x.draft, x.labels, x.snippet, x.attachments_json, x.pgp,
               EXISTS (SELECT 1 FROM folders f WHERE f.account = x.account AND f.path = x.folder AND f.special_use = '\\Drafts') AS in_drafts
        FROM messages x
@@ -653,8 +675,12 @@ export class Store {
       uid_validity: string;
       uid: number;
       message_id: string | null;
+      in_reply_to: string | null;
       date: number;
       from_json: string | null;
+      to_json: string;
+      cc_json: string;
+      reaction: string | null;
       seen: number;
       flagged: number;
       answered: number;
@@ -679,13 +705,26 @@ export class Store {
             byKey.set(key, x);
           }
         }
-        const deduped = [...byKey.values()].sort((a, b) => a.date - b.date);
+        const all = [...byKey.values()].sort((a, b) => a.date - b.date);
+        // Las reacciones van bajo su correo: ni cuentan ni salen en el hilo desplegado.
+        const deduped = foldReactions(
+          all.map((row) => ({
+            row,
+            messageId: row.message_id,
+            inReplyTo: row.in_reply_to,
+            from: json<Address | null>(row.from_json, null),
+            to: json<Address[]>(row.to_json, []),
+            cc: json<Address[]>(row.cc_json, []),
+            reaction: json<Reaction | null>(row.reaction, null),
+          })),
+        ).messages.map((x) => x.row);
         count = deduped.length;
-        for (const x of deduped) {
+        for (const x of all) {
           const a = json<Address | null>(x.from_json, null);
           if (a && !people.some((p) => p.address.toLowerCase() === a.address.toLowerCase())) people.push(a);
         }
-        if (deduped.length > 1) {
+        // También con un solo correo si el resto son reacciones: la fila es la de la última, y así se sabe de quién es.
+        if (all.length > 1) {
           threadMessages = [...deduped].reverse().map((x) => {
             const labels = json<string[]>(x.labels, []);
             return {
@@ -860,6 +899,7 @@ function toMessage(r: Row): StoredMessage {
     attachments: json<PartRef[]>(r.attachments_json, []),
     inline: json<PartRef[]>(r.inline_json, []),
     pgp: (r.pgp as PgpKind | null) ?? null,
+    reaction: json<Reaction | null>(r.reaction, null),
   };
 }
 

@@ -52,7 +52,7 @@ export function Reader({ route, go, accounts, version, patch, remove, reload, on
   orderedRef.current = ordered;
   const [notice, setNotice] = useState<string | null>(null);
   const [twbFor, setTwbFor] = useState<FullMessage | null>(null);
-  const [emlFor, setEmlFor] = useState<FullMessage | null>(null);
+  const [emlFor, setEmlFor] = useState<Pick<FullMessage, "id" | "subject"> | null>(null);
 
   const GAP = 8;
   const SLACK = 24;
@@ -591,6 +591,7 @@ export function Reader({ route, go, accounts, version, patch, remove, reload, on
               msg={m}
               onPrint={() => print([m])}
               onViewEml={() => setEmlFor(m)}
+              onViewReaction={(id) => setEmlFor({ id, subject: m.subject })}
               onCompose={onCompose}
               open={open.has(m.id)}
               single={detail.conversation.length === 1}
@@ -658,7 +659,7 @@ function ruleLabel(rule: string): string {
   return rule.startsWith("*@") ? rule.slice(2) : rule;
 }
 
-function MessageCard({ msg, open, single, onToggle, onDeleteDraft, onSendDraft, sendingDraft, onTrust, onPrint, onViewEml, onCompose }: { msg: FullMessage; open: boolean; single: boolean; onToggle: () => void; onDeleteDraft: () => void; onSendDraft: () => void; sendingDraft: boolean; onTrust: (req: { address: string; allowed?: boolean; blocked?: boolean }) => void; onPrint: () => void; onViewEml: () => void; onCompose: (spec: string) => void }) {
+function MessageCard({ msg, open, single, onToggle, onDeleteDraft, onSendDraft, sendingDraft, onTrust, onPrint, onViewEml, onViewReaction, onCompose }: { msg: FullMessage; open: boolean; single: boolean; onToggle: () => void; onDeleteDraft: () => void; onSendDraft: () => void; sendingDraft: boolean; onTrust: (req: { address: string; allowed?: boolean; blocked?: boolean }) => void; onPrint: () => void; onViewEml: () => void; onViewReaction: (id: string) => void; onCompose: (spec: string) => void }) {
   const [showOnce, setShowOnce] = useState(false);
   useEffect(() => {
     setShowOnce(false);
@@ -709,6 +710,7 @@ function MessageCard({ msg, open, single, onToggle, onDeleteDraft, onSendDraft, 
         </span>
         <span className="folded-from">{who(msg.from)}</span>
         <span className="folded-snippet">{msg.draft ? "[Borrador] " : ""}{msg.snippet}</span>
+        {!!msg.reactions?.length && <span aria-label="Reacciones">{[...new Set(msg.reactions.map((r) => r.emoji))].join(" ")}</span>}
         <time dateTime={msg.date}>{shortDate(msg.date)}</time>
         <span className="fold-toggle" aria-hidden="true">
           <Icon name="down" size={18} />
@@ -960,6 +962,18 @@ function MessageCard({ msg, open, single, onToggle, onDeleteDraft, onSendDraft, 
         </div>
       ) : (
         <div className="message-body">{prepared ? <MailFrame key={`${msg.id}-${showRemote}`} html={prepared.html} title={msg.subject} /> : <PlainText text={effectiveText} />}</div>
+      )}
+
+      {!!msg.reactions?.length && (
+        <ul className="reactions" aria-label="Reacciones">
+          {msg.reactions.map((r) => (
+            <li key={r.id}>
+              <button onClick={() => onViewReaction(r.id)} title={`${who(r.from)}, ${longDate(r.date)}. Ver el correo original`}>
+                <span className="reaction-emoji">{r.emoji}</span> {who(r.from)}
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
     </article>
   );

@@ -71,6 +71,8 @@ export interface FullMessage extends MessageSummary {
   remoteImagesRule: string | null;
   /** Dirección bloqueada explícitamente como excepción a una regla de dominio. */
   remoteImagesBlocked?: boolean;
+  /** Las reacciones recibidas por correo; id es el del correo que la trajo. */
+  reactions?: { id: string; emoji: string; from: Address | null; date: string }[];
 }
 
 export interface MessageDetail extends FullMessage {

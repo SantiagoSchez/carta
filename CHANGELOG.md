@@ -4,6 +4,10 @@ De la versión más reciente a la más antigua. Las versiones siguen [SemVer](ht
 
 ## Sin publicar
 
+### Añadido
+
+- Las reacciones con emojis que llegan por correo desde Gmail y Outlook salen bajo el correo al que responden, con quién las puso, y no como correos sueltos del hilo. Al pulsarlas se ve el correo original. Las que se ponen entre buzones de Microsoft 365 no se ven: no llegan por IMAP.
+
 ## 1.0.0 - 2026-12-23
 
 ### Añadido

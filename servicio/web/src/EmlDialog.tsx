@@ -18,7 +18,7 @@ async function copyText(text: string): Promise<void> {
 }
 
 interface Props {
-  msg: FullMessage;
+  msg: Pick<FullMessage, "id" | "subject">;
   onClose: () => void;
 }
 
