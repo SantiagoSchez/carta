@@ -12,7 +12,10 @@
 //   POST   /api/messages/:id/archive         {thread?}        al archivo (en Gmail, quita la etiqueta de la bandeja)
 //   POST   /api/messages/:id/junk            {thread?, remember?}  a Correo no deseado y apunta la regla del remitente
 //   POST   /api/messages/:id/not-junk        {thread?, remember?}  de Correo no deseado a la bandeja de entrada y apunta la regla
-//                                            las cuatro devuelven {undo}: con POST /api/undo {…undo} vuelve todo a su sitio
+//                                            las cuatro, y move, devuelven {undo}: con POST /api/undo {…undo} vuelve todo a su sitio
+//   POST   /api/messages/:id/move            {to, thread?, label?}  a otra carpeta de su cuenta (en Gmail, a una etiqueta: la pone
+//                                            y quita la bandeja de entrada y, si se da, `label`, desde la que se mueve)
+//   POST   /api/folders                      {account, name, parent?}  crea una carpeta (en Gmail, una etiqueta) → {path}
 //   DELETE /api/messages/:id                 borra un borrador (solo borradores)
 //   POST   /api/messages/:id/send            envía un borrador tal cual (solo borradores)
 //   GET    /api/messages/:id/parts/:part     un adjunto o una imagen incrustada, del servidor (?download=1 para bajarlo)
@@ -28,6 +31,7 @@
 //   POST   /api/compose/send                 {…lo del editor}  envía por SMTP (ver outgoing.ts)
 //   POST   /api/compose/discard              {account, replaces}  descarta: borra el borrador guardado
 //   POST   /api/uploads?filename=            el fichero en el cuerpo: un adjunto para el editor → {id, filename, size}
+//   GET    /api/uploads/:id                  ese adjunto, para verlo desde el editor (?download=1 para bajarlo)
 //   GET    /api/contacts?q=&limit=           direcciones para autocompletar, de la copia local
 //   GET    /api/twb                          si hay token de twb y qué permite (lo prueba contra twb; ?check=0, sin probarlo)
 //   PUT    /api/twb/token, DELETE …          {token}  guarda el token de twb (de lectura y escritura) o lo quita
@@ -41,6 +45,7 @@
 //                                            una cuenta empieza o acaba una vuelta; la PWA se refresca con ellos
 
 import type { ImapFlow } from "imapflow";
+import { createReadStream } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
 import { findAccount, type Account } from "./config.js";
@@ -54,7 +59,8 @@ import { specialUseOf, type Syncer } from "./sync.js";
 import { composeStart, deleteDraftOnServer, discardDraft, resolveReplacedDraftId, saveDraftFromPwa, sendDraftFromPwa, sendFromPwa, smtpTransport, type ComposeMode, type Outgoing } from "./outgoing.js";
 import { Pgp } from "./pgp.js";
 import type { Contact } from "./store.js";
-import { boolField, field, HttpError, readJson, send } from "./web.js";
+import { createFolder, isDestination } from "./folders.js";
+import { attachmentHeaders, boolField, field, HttpError, readJson, send } from "./web.js";
 import { actionTask, mailOrigin, parseActions, TaskBody, Twb } from "./twb.js";
 import { z } from "zod";
 
@@ -163,7 +169,8 @@ async function setFlags(ctx: PwaContext, msgs: StoredMessage[], flag: "\\Seen" |
 }
 
 /** Cómo deshacer una papelera o un archivo: volver a llevar a `to` lo que se movió a `from` (por los UID que dio el
- *  servidor o, si no los da, por su Message-ID), o devolver la etiqueta de la bandeja de entrada en Gmail. */
+ *  servidor o, si no los da, por su Message-ID) o, en Gmail, volver a poner y quitar las etiquetas que cambiaron (por
+ *  defecto, devolver la de la bandeja de entrada). */
 const UndoBody = z.object({
   moves: z
     .array(
@@ -177,7 +184,18 @@ const UndoBody = z.object({
       }),
     )
     .default([]),
-  labels: z.array(z.object({ account: z.string(), folder: z.string(), uidValidity: z.string(), uids: z.array(z.number().int().positive()) })).default([]),
+  labels: z
+    .array(
+      z.object({
+        account: z.string(),
+        folder: z.string(),
+        uidValidity: z.string(),
+        uids: z.array(z.number().int().positive()),
+        add: z.array(z.string()).default(["\\Inbox"]),
+        remove: z.array(z.string()).default([]),
+      }),
+    )
+    .default([]),
   spamRule: z.object({ rule: z.string(), prev: z.enum(["trusted", "junk", "none"]) }).optional(),
 });
 type Undo = z.infer<typeof UndoBody>;
@@ -233,7 +251,9 @@ async function undoMove(ctx: PwaContext, undo: Undo) {
       const lock = await client.getMailboxLock(step.folder);
       try {
         if (String(client.mailbox && client.mailbox.uidValidity) !== step.uidValidity) throw new HttpError(409, "La carpeta ha cambiado: vuelve a cargar");
-        await client.messageFlagsAdd(step.uids.join(","), ["\\Inbox"], { uid: true, useLabels: true });
+        const uids = step.uids.join(",");
+        if (step.add.length) await client.messageFlagsAdd(uids, step.add, { uid: true, useLabels: true });
+        if (step.remove.length) await client.messageFlagsRemove(uids, step.remove, { uid: true, useLabels: true });
         restored += step.uids.length;
       } finally {
         lock.release();
@@ -310,7 +330,7 @@ async function archive(ctx: PwaContext, id: string, wholeThread: boolean) {
           const valid = items.filter((m) => m.uidValidity === uidValidity);
           if (!valid.length) continue;
           await client.messageFlagsRemove(valid.map((m) => m.uid).join(","), ["\\Inbox"], { uid: true, useLabels: true });
-          undo.labels.push({ account: msg.account, folder, uidValidity, uids: valid.map((m) => m.uid) });
+          undo.labels.push({ account: msg.account, folder, uidValidity, uids: valid.map((m) => m.uid), add: ["\\Inbox"], remove: [] });
           ctx.store.updateFlags(
             msg.account,
             folder,
@@ -448,6 +468,83 @@ async function markNotJunk(ctx: PwaContext, id: string, wholeThread: boolean, re
   return { ok: true, moved: targets.length, sender, undo };
 }
 
+/**
+ * Mueve un correo o su conversación a otra carpeta de su cuenta: las copias que están en la misma carpeta que el correo.
+ * En Gmail, mover es ponerle la etiqueta y quitarlo de la bandeja de entrada (y de `fromLabel`, la etiqueta desde la que
+ * se mueve), como en su web; desde su papelera o su spam sí se mueve de carpeta.
+ */
+async function moveToFolder(ctx: PwaContext, id: string, to: string, wholeThread: boolean, fromLabel?: string) {
+  const { msg } = stored(ctx, id);
+  const acc = account(ctx, msg.account);
+  const isDraft = (m: StoredMessage) => m.draft || m.labels.includes("\\Draft") || ctx.store.folder(m.account, m.folder)?.specialUse === "\\Drafts";
+  if (isDraft(msg)) throw new HttpError(400, "Los borradores no se pueden mover de carpeta");
+  const byLabels = acc.gmail && ctx.store.folder(msg.account, msg.folder)?.specialUse === "\\All";
+  if (!byLabels && msg.folder === to) throw new HttpError(400, "Ya está en esa carpeta");
+  const copies = wholeThread ? ctx.store.threadCopies(msg) : [msg];
+  const targets = copies.filter((m) => m.folder === msg.folder && !isDraft(m));
+
+  const undo: Undo = { moves: [], labels: [] };
+  await withImap(acc, ctx.secrets, async (client) => {
+    const dest = (await client.list()).find((f) => f.path === to);
+    if (!dest) throw new HttpError(404, `No existe la carpeta «${to}»`);
+    if (!isDestination(dest, acc)) throw new HttpError(400, `No se pueden mover correos a «${to}»`);
+    const lock = await client.getMailboxLock(msg.folder);
+    try {
+      const uidValidity = String(client.mailbox && client.mailbox.uidValidity);
+      const valid = targets.filter((m) => m.uidValidity === uidValidity);
+      if (!valid.length) throw new HttpError(409, "La carpeta ha cambiado: vuelve a cargar");
+      if (!byLabels) {
+        undo.moves.push(...(await moveWithUndo(client, msg.account, msg.folder, valid, dest.path, () => msg.folder)));
+        ctx.store.delete(msg.account, msg.folder, valid.map((m) => m.uid));
+        return;
+      }
+      const label = dest.path.toUpperCase() === "INBOX" ? "\\Inbox" : dest.path;
+      const drop = ["\\Inbox", ...(fromLabel ? [fromLabel] : [])].filter((l) => l !== label);
+      const uidsOf = (list: StoredMessage[]) => list.map((m) => m.uid);
+      const step = (list: StoredMessage[], add: string[], remove: string[]) => undo.labels.push({ account: msg.account, folder: msg.folder, uidValidity, uids: uidsOf(list), add, remove });
+      const lacking = valid.filter((m) => !m.labels.includes(label));
+      const dropping = drop.map((l) => ({ label: l, from: valid.filter((m) => m.labels.includes(l)) })).filter((d) => d.from.length);
+      if (!lacking.length && !dropping.length) throw new HttpError(400, "Ya está en esa carpeta");
+      // Primero se pone la nueva: si algo falla a medias, el correo no se queda sin ninguna.
+      if (lacking.length) {
+        if (!(await client.messageFlagsAdd(uidsOf(lacking).join(","), [label], { uid: true, useLabels: true }))) throw new HttpError(502, "Gmail no ha puesto la etiqueta");
+        step(lacking, [], [label]);
+      }
+      for (const d of dropping) {
+        if (!(await client.messageFlagsRemove(uidsOf(d.from).join(","), [d.label], { uid: true, useLabels: true }))) throw new HttpError(502, "Gmail no ha quitado la etiqueta anterior");
+        step(d.from, [d.label], []);
+      }
+      ctx.store.updateFlags(
+        msg.account,
+        msg.folder,
+        valid.map((m) => ({
+          uid: m.uid,
+          seen: m.seen,
+          flagged: m.flagged,
+          answered: m.answered,
+          draft: m.draft,
+          labels: [...new Set([...m.labels.filter((l) => !drop.includes(l)), label])].sort(),
+        })),
+      );
+    } finally {
+      lock.release();
+    }
+  });
+  ctx.syncer.syncSoon(acc.id, 0);
+  return { ok: true, moved: targets.length, undo };
+}
+
+async function newFolder(ctx: PwaContext, accountId: string, name: string, parent?: string) {
+  const acc = account(ctx, accountId);
+  const { path } = await createFolder(acc, ctx.secrets, name, parent);
+  // Se apunta ya, para que salga en la barra lateral sin esperar a la siguiente vuelta.
+  if (acc.gmail) ctx.store.addLabel(acc.id, path);
+  else ctx.store.setFolder({ account: acc.id, path, specialUse: null, uidValidity: null, lastSync: null });
+  console.log(`Carpeta «${path}» creada en «${acc.id}»`);
+  ctx.syncer.syncSoon(acc.id, 0);
+  return { ok: true, path };
+}
+
 async function deleteDraft(ctx: PwaContext, id: string) {
   const { ref, msg } = stored(ctx, id);
   const folder = ctx.store.folder(ref.account, ref.folder);
@@ -469,15 +566,7 @@ async function streamPart(ctx: PwaContext, id: string, part: string, download: b
     try {
       const dl = await client.download(String(ref.uid), part, { uid: true });
       if (!("content" in dl) || !dl.content) throw new HttpError(404, "El servidor no tiene esa parte");
-      const name = encodeURIComponent(known.filename);
-      res.writeHead(200, {
-        "Content-Type": known.contentType || "application/octet-stream",
-        "Content-Disposition": `${download ? "attachment" : "inline"}; filename*=UTF-8''${name}`,
-        "Cache-Control": "private, max-age=86400",
-        "X-Content-Type-Options": "nosniff",
-        // Un adjunto HTML o SVG abierto directamente no puede ejecutar nada en este origen.
-        "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox",
-      });
+      res.writeHead(200, { ...attachmentHeaders(known.filename, known.contentType, download), "Cache-Control": "private, max-age=86400" });
       await pipeline(dl.content, res);
     } finally {
       lock.release();
@@ -490,7 +579,7 @@ export function accountColor(a: Account, index: number): string {
 }
 
 function mailboxes(ctx: PwaContext) {
-  const unread = ctx.store.unreadCounts();
+  const counts = ctx.store.counts();
   return {
     accounts: ctx.settings.accounts.map((a, i) => ({
       id: a.id,
@@ -500,9 +589,12 @@ function mailboxes(ctx: PwaContext) {
       gmail: a.gmail,
       folders: ctx.store.folders(a.id).map((f) => ({ path: f.path, specialUse: f.specialUse })),
       labels: a.gmail ? ctx.store.labels(a.id) : [],
-      unread: unread[a.id]?.views ?? {},
-      unreadFolders: unread[a.id]?.folders ?? {},
-      totals: unread[a.id]?.totals ?? {},
+      unread: counts[a.id]?.views ?? {},
+      unreadFolders: counts[a.id]?.folders ?? {},
+      unreadLabels: counts[a.id]?.labels ?? {},
+      totals: counts[a.id]?.totals ?? {},
+      totalFolders: counts[a.id]?.totalFolders ?? {},
+      totalLabels: counts[a.id]?.totalLabels ?? {},
     })),
     sync: ctx.syncer.statuses(),
   };
@@ -714,6 +806,17 @@ export async function handlePwa(ctx: PwaContext, req: IncomingMessage, res: Serv
     const up = await ctx.uploads.receive(uploadId, req);
     return ok({ id: up.id, filename: up.filename, size: up.size });
   }
+  if (resource === "uploads" && id && !sub && method === "GET") {
+    const up = ctx.uploads.get(id);
+    res.writeHead(200, { ...attachmentHeaders(up.filename, null, url.searchParams.get("download") === "1"), "Content-Length": String(up.size), "Cache-Control": "no-store" });
+    await pipeline(createReadStream(up.path), res);
+    return true;
+  }
+  if (resource === "folders" && !id && method === "POST") {
+    const body = await readJson(req, 10_000);
+    const parent = (body as { parent?: unknown } | undefined)?.parent;
+    return ok(await newFolder(ctx, field(body, "account"), field(body, "name"), typeof parent === "string" && parent ? parent : undefined));
+  }
   if (resource === "contacts" && !id && method === "GET") {
     const limit = Math.min(Math.max(Number(url.searchParams.get("limit") ?? 8), 1), 50);
     return ok({ contacts: contacts(ctx, url.searchParams.get("q") ?? "", limit) });
@@ -907,6 +1010,10 @@ export async function handlePwa(ctx: PwaContext, req: IncomingMessage, res: Serv
   if (sub === "archive" && method === "POST") {
     const body = await readJson(req);
     return ok(await archive(ctx, id, (body as { thread?: unknown }).thread === true));
+  }
+  if (sub === "move" && method === "POST") {
+    const body = (await readJson(req, 10_000)) as { thread?: unknown; label?: unknown } | undefined;
+    return ok(await moveToFolder(ctx, id, field(body, "to"), body?.thread === true, typeof body?.label === "string" ? body.label : undefined));
   }
   if (sub === "junk" && method === "POST") {
     const body = (await readJson(req)) as { thread?: unknown; remember?: unknown };

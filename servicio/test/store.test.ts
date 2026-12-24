@@ -141,15 +141,31 @@ describe("Store: conversaciones", () => {
 
   it("cuenta los no leídos por carpeta y vista, y actualiza marcas y borrados", () => {
     const s = storeWith(a, mine, b, draft, g1);
-    expect(s.unreadCounts()).toEqual({
-      estudio: { folders: { INBOX: 1 }, views: { inbox: 1 }, totals: { drafts: 1 } },
-      gmail: { folders: { "[Gmail]/Todos": 1 }, views: { inbox: 1 }, totals: {} },
+    expect(s.counts()).toEqual({
+      estudio: {
+        folders: { INBOX: 1 },
+        views: { inbox: 1 },
+        labels: {},
+        totalFolders: { INBOX: 2, "Elementos enviados": 1, Borrador: 1 },
+        totals: { inbox: 2, sent: 1, drafts: 1 },
+        totalLabels: {},
+      },
+      gmail: { folders: { "[Gmail]/Todos": 1 }, views: { inbox: 1 }, labels: { Facturas: 1 }, totalFolders: { "[Gmail]/Todos": 1 }, totals: { inbox: 1 }, totalLabels: { Facturas: 1 } },
     });
     s.updateFlags("estudio", "INBOX", [{ uid: 1, seen: true, flagged: true, answered: false, draft: false, labels: [] }]);
-    expect(s.unreadCounts().estudio).toEqual({ folders: {}, views: {}, totals: { drafts: 1 } });
+    expect(s.counts().estudio).toMatchObject({ folders: {}, views: {}, totals: { inbox: 2, drafts: 1, flagged: 1 } });
     s.delete("estudio", "INBOX", [1]);
     expect(s.list({ q: "acta" })).toEqual([]);
     expect(s.labels("gmail")).toEqual(["Facturas"]);
+  });
+
+  it("enseña también las etiquetas de Gmail sin correos, y las olvida con su cuenta", () => {
+    const s = storeWith(g1);
+    s.setLabels("gmail", ["Viajes", "Facturas"]);
+    s.addLabel("gmail", "Nueva");
+    expect(s.labels("gmail")).toEqual(["Facturas", "Nueva", "Viajes"]);
+    s.dropAccountsExcept([]);
+    expect(s.labels("gmail")).toEqual([]);
   });
 
   it("borra lo de las cuentas que ya no están", () => {

@@ -24,6 +24,8 @@ interface Props {
   onMenu: () => void;
   /** Lleva la conversación a la papelera o al archivo (y la quita de la lista). */
   onRemove: (id: string, kind: "trash" | "archive") => Promise<void>;
+  /** Abre «Mover a…» para la conversación. */
+  onMove: (c: ConversationSummary) => void;
   /** Acciones que aquí no tienen sentido: eliminar en la papelera, archivar en el archivo. */
   unavailable: SwipeAction[];
   onCompose: () => void;
@@ -210,17 +212,19 @@ export function MessageList(p: Props) {
     setExpandedId(match.messages && match.messages.length > 1 ? match.id : null);
   }, [route.m, p.items]);
 
-  // Si al hacer scroll en el lector el hijo activo del hilo desplegado queda fuera de vista en la lista, lo acerca suavemente.
+  // Si lo que se está leyendo (un hijo del hilo al hacer scroll, o la conversación a la que se llega con el teclado) queda
+  // fuera de vista en la lista, lo acerca suavemente.
   useEffect(() => {
     if (!activeId || !matchMedia("(min-width: 761px)").matches) return;
     const pane = paneRef.current;
     if (!pane) return;
-    const el = pane.querySelector<HTMLElement>(".thread-child-item.selected");
+    const el = pane.querySelector<HTMLElement>(".thread-child-item.selected") ?? pane.querySelector<HTMLElement>(".message-item.selected");
     if (!el) return;
     const paneRect = pane.getBoundingClientRect();
     const headBottom = pane.querySelector(".list-head")?.getBoundingClientRect().bottom ?? paneRect.top;
     const elRect = el.getBoundingClientRect();
     if (elRect.top < headBottom || elRect.bottom > paneRect.bottom) {
+      el.style.scrollMarginTop = `${Math.max(headBottom - paneRect.top, 0)}px`;
       el.scrollIntoView({ block: "nearest", behavior: "smooth" });
     }
   }, [activeId]);
@@ -347,6 +351,7 @@ export function MessageList(p: Props) {
                     right={can(swipe.right)}
                     left={can(swipe.left)}
                     canTrash={can("trash") !== "none"}
+                    onMove={c.draft || route.view === "drafts" ? undefined : () => p.onMove(c)}
                     expanded={expandedId === c.id}
                     onToggleExpand={() => setExpandedId((prev) => (prev === c.id ? null : c.id))}
                     onExpand={() => setExpandedId(c.messages && c.messages.length > 1 ? c.id : null)}
@@ -393,6 +398,7 @@ interface RowProps {
   right: SwipeAction;
   left: SwipeAction;
   canTrash: boolean;
+  onMove?: () => void;
   expanded: boolean;
   onToggleExpand: () => void;
   onExpand: () => void;
@@ -404,7 +410,7 @@ interface RowProps {
  * deslizarla hacia un lado hace la acción elegida en Ajustes, Gestos. El anillo del avatar es el color de la cuenta.
  * Si el hilo tiene más de un correo, se puede desplegar como en Outlook para ver cada mensaje debajo.
  */
-function Row({ c, route, go, activeId, onSelect, acc, from, lead, right, left, canTrash, expanded, onToggleExpand, onExpand, onRun }: RowProps) {
+function Row({ c, route, go, activeId, onSelect, acc, from, lead, right, left, canTrash, onMove, expanded, onToggleExpand, onExpand, onRun }: RowProps) {
   const drag = useRef<{ x: number; y: number; horizontal?: boolean; dx: number; armed: boolean } | null>(null);
   const [dx, setDx] = useState<number | null>(null);
   const [leaving, setLeaving] = useState(0);
@@ -558,6 +564,11 @@ function Row({ c, route, go, activeId, onSelect, acc, from, lead, right, left, c
           <button className="icon-button small" onClick={() => onRun("pin")} aria-label={c.pinned ? "Soltar" : "Fijar arriba"} title={c.pinned ? "Soltar" : "Fijar arriba"}>
             <Icon name="pin" size={16} filled={c.pinned} />
           </button>
+          {onMove && (
+            <button className="icon-button small" onClick={onMove} aria-label="Mover a…" title="Mover a…">
+              <Icon name="move" size={16} />
+            </button>
+          )}
           {canTrash && (
             <button className="icon-button small danger" onClick={() => onRun("trash")} aria-label="Eliminar" title="Eliminar">
               <Icon name="trash" size={16} />

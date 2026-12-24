@@ -1,0 +1,186 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Auth } from "../src/auth.js";
+import { loadSettings, saveAccounts } from "../src/config.js";
+import { createHttpServer, type ServerContext } from "../src/http.js";
+import { decodeId, encodeId } from "../src/messages.js";
+import { Prefs } from "../src/prefs.js";
+import { FileSecretStore } from "../src/secrets.js";
+import { Store, type StoredMessage } from "../src/store.js";
+import { Syncer } from "../src/sync.js";
+import { Uploads } from "../src/uploads.js";
+
+const folder = (path: string, specialUse?: string, ...flags: string[]) => ({ path, specialUse, delimiter: "/", flags: new Set(flags) });
+
+// Un servidor IMAP de mentira que apunta lo que se le pide.
+const imap = vi.hoisted(() => ({ list: [] as unknown[], calls: [] as unknown[][], createError: null as Error | null }));
+vi.mock("../src/imap.js", async (orig) => ({
+  ...(await orig<typeof import("../src/imap.js")>()),
+  withImap: async (_a: unknown, _s: unknown, fn: (c: unknown) => Promise<unknown>) =>
+    fn({
+      mailbox: { uidValidity: 7n },
+      list: async () => imap.list,
+      getMailboxLock: async () => ({ release: () => undefined }),
+      messageMove: async (uids: string, to: string) => {
+        imap.calls.push(["move", uids, to]);
+        return { uidValidity: 8n, uidMap: new Map(uids.split(",").map((u) => [Number(u), Number(u) + 100])) };
+      },
+      messageFlagsAdd: async (uids: string, labels: string[]) => (imap.calls.push(["add", uids, labels]), true),
+      messageFlagsRemove: async (uids: string, labels: string[]) => (imap.calls.push(["remove", uids, labels]), true),
+      mailboxCreate: async (path: string) => {
+        if (imap.createError) throw imap.createError;
+        imap.calls.push(["create", path]);
+        return { path, created: true };
+      },
+    }),
+}));
+
+const ALL = "[Gmail]/Todos";
+const msg = (over: Partial<StoredMessage>): StoredMessage => ({
+  account: "estudio", folder: "INBOX", uidValidity: "7", uid: 1, messageId: null, inReplyTo: null, references: null,
+  date: Date.now(), from: { name: "Ana", address: "ana@x.example" }, to: [], cc: [], subject: "Obra",
+  seen: false, flagged: false, answered: false, draft: false, labels: [], size: 1, snippet: "", bodyText: "",
+  bodyHtml: null, attachments: [], inline: [], ...over,
+});
+const idOf = (m: StoredMessage) => encodeId({ account: m.account, folder: m.folder, uidValidity: m.uidValidity, uid: m.uid });
+
+let dir: string;
+let base: string;
+let ctx: ServerContext;
+let close: () => void;
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "mail-folders-"));
+  const common = { fromName: "Alex", imap: { host: "imap.example" }, auth: { type: "password" } };
+  saveAccounts(dir, [
+    { ...common, id: "estudio", address: "alex@estudio.example" },
+    { ...common, id: "gmail", address: "alex@gmail.example", gmail: true },
+  ]);
+  const secrets = new FileSecretStore(dir);
+  ctx = { settings: loadSettings(dir), secrets, dataDir: dir, uploads: new Uploads(dir), store: new Store(":memory:"), prefs: new Prefs(dir), auth: new Auth(dir, secrets) } as ServerContext;
+  ctx.syncer = new Syncer({ store: ctx.store, secrets, settings: () => ctx.settings });
+  vi.spyOn(ctx.syncer, "syncSoon").mockImplementation(() => undefined);
+  const f = (account: string, path: string, specialUse: string | null) => ctx.store.setFolder({ account, path, specialUse, uidValidity: "7", lastSync: 1 });
+  f("estudio", "INBOX", "\\Inbox");
+  f("estudio", "Enviados", "\\Sent");
+  f("estudio", "Borradores", "\\Drafts");
+  f("estudio", "Clientes", null);
+  f("gmail", ALL, "\\All");
+  f("gmail", "[Gmail]/Papelera", "\\Trash");
+  imap.calls = [];
+  imap.createError = null;
+  const server = createHttpServer(ctx, { adminToken: "t", commit: "x" });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  close = () => server.close();
+});
+afterEach(() => {
+  close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const call = async (path: string, body?: unknown) => {
+  const res = await fetch(base + path, { method: body === undefined ? "GET" : "POST", headers: { Authorization: "Bearer t", "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  return { status: res.status, data: (await res.json()) as Record<string, any> };
+};
+
+describe("mover a una carpeta", () => {
+  const LIST = [folder("INBOX", "\\Inbox"), folder("Enviados", "\\Sent"), folder("Papelera", "\\Trash"), folder("Clientes"), folder("Calendario"), folder("Padre", undefined, "\\Noselect")];
+
+  it("mueve las copias del hilo que están en esa carpeta, no lo enviado, y se puede deshacer", async () => {
+    imap.list = LIST;
+    const a = msg({ uid: 1, messageId: "<a@x>" });
+    const sent = msg({ folder: "Enviados", uid: 5, messageId: "<b@x>", inReplyTo: "<a@x>" });
+    const c = msg({ uid: 2, messageId: "<c@x>", inReplyTo: "<b@x>" });
+    ctx.store.insert([a, sent, c]);
+    const r = await call(`/api/messages/${idOf(c)}/move`, { to: "Clientes", thread: true });
+    expect(r.status).toBe(200);
+    expect(imap.calls).toEqual([["move", "1,2", "Clientes"]]);
+    expect(ctx.store.uids("estudio", "INBOX")).toEqual([]);
+    expect(ctx.store.uids("estudio", "Enviados")).toEqual([5]);
+    expect(r.data.undo.moves).toEqual([{ account: "estudio", from: "Clientes", to: "INBOX", uidValidity: "8", uids: [101, 102], messageIds: ["<a@x>", "<c@x>"] }]);
+  });
+
+  it("rechaza la carpeta en la que ya está, las que no existen y las que no son para guardar correos", async () => {
+    imap.list = LIST;
+    const a = msg({ uid: 1 });
+    const d = msg({ folder: "Borradores", uid: 9, draft: true });
+    ctx.store.insert([a, d]);
+    const status = async (m: StoredMessage, to: string) => (await call(`/api/messages/${idOf(m)}/move`, { to })).status;
+    expect(await status(a, "INBOX")).toBe(400);
+    expect(await status(a, "Nada")).toBe(404);
+    for (const to of ["Papelera", "Enviados", "Calendario", "Padre"]) expect(await status(a, to)).toBe(400);
+    expect(await status(d, "Clientes")).toBe(400);
+    expect(imap.calls).toEqual([]);
+  });
+
+  it("en Gmail pone la etiqueta y quita la bandeja y la etiqueta de origen, y deshacerlo devuelve cada una", async () => {
+    imap.list = [folder("INBOX", "\\Inbox"), folder(ALL, "\\All"), folder("Viajes"), folder("Obras")];
+    const g1 = msg({ account: "gmail", folder: ALL, uid: 10, gmThreadId: "9", labels: ["Obras", "\\Inbox"] });
+    const g2 = msg({ account: "gmail", folder: ALL, uid: 11, gmThreadId: "9", labels: ["Viajes", "\\Sent"] });
+    const draft = msg({ account: "gmail", folder: ALL, uid: 12, gmThreadId: "9", labels: ["\\Draft"], draft: true });
+    ctx.store.insert([g1, g2, draft]);
+    const r = await call(`/api/messages/${idOf(g1)}/move`, { to: "Viajes", thread: true, label: "Obras" });
+    expect(r.status).toBe(200);
+    expect(imap.calls).toEqual([
+      ["add", "10", ["Viajes"]],
+      ["remove", "10", ["\\Inbox"]],
+      ["remove", "10", ["Obras"]],
+    ]);
+    expect(ctx.store.get(decodeId(idOf(g1)))!.labels).toEqual(["Viajes"]);
+    expect(ctx.store.get(decodeId(idOf(g2)))!.labels).toEqual(["Viajes", "\\Sent"]);
+
+    imap.calls = [];
+    expect((await call("/api/undo", r.data.undo)).status).toBe(200);
+    expect(imap.calls).toEqual([
+      ["remove", "10", ["Viajes"]],
+      ["add", "10", ["\\Inbox"]],
+      ["add", "10", ["Obras"]],
+    ]);
+  });
+});
+
+describe("crear carpetas", () => {
+  it("la crea dentro de otra y sale en la barra lateral sin esperar a la sincronización", async () => {
+    imap.list = [folder("INBOX", "\\Inbox"), folder("Clientes")];
+    expect(await call("/api/folders", { account: "estudio", name: " Año nuevo ", parent: "Clientes" })).toEqual({ status: 200, data: { ok: true, path: "Clientes/Año nuevo" } });
+    await call("/api/folders", { account: "gmail", name: "Viajes" });
+    const { accounts } = (await call("/api/mailboxes")).data;
+    expect(accounts[0].folders.map((f: { path: string }) => f.path)).toContain("Clientes/Año nuevo");
+    expect(accounts[1].labels).toEqual(["Viajes"]);
+  });
+
+  it("rechaza nombres repetidos, con el separador o vacíos, y dice lo que responde el servidor", async () => {
+    imap.list = [folder("INBOX", "\\Inbox"), folder("Clientes")];
+    const status = async (body: object) => (await call("/api/folders", { account: "estudio", ...body })).status;
+    expect(await status({ name: "clientes" })).toBe(409);
+    expect(await status({ name: "a/b" })).toBe(400);
+    expect(await status({ name: "  " })).toBe(400);
+    expect(await status({ name: "x", parent: "Nada" })).toBe(404);
+    imap.createError = Object.assign(new Error("Command failed"), { responseText: "Cuota superada" });
+    const r = await call("/api/folders", { account: "estudio", name: "x" });
+    expect(r.status).toBe(502);
+    expect(r.data.error).toContain("Cuota superada");
+  });
+});
+
+describe("adjuntos del editor", () => {
+  it("los enseña con su tipo y aislados, y pide sesión", async () => {
+    const pdf = ctx.uploads.put("Informe año.pdf", Buffer.from("%PDF-1.7"));
+    const svg = ctx.uploads.put("logo.svg", Buffer.from("<svg/>"));
+    const html = ctx.uploads.put("pagina.html", Buffer.from("<script>1</script>"));
+    const get = (id: string, q = "") => fetch(`${base}/api/uploads/${id}${q}`, { headers: { Authorization: "Bearer t" } });
+    const p = await get(pdf.id);
+    expect(p.headers.get("content-type")).toBe("application/pdf");
+    expect(p.headers.get("content-disposition")).toBe("inline; filename*=UTF-8''Informe%20a%C3%B1o.pdf");
+    expect(await p.text()).toBe("%PDF-1.7");
+    expect((await get(svg.id)).headers.get("content-security-policy")).toContain("sandbox");
+    expect((await get(html.id)).headers.get("content-type")).toBe("application/octet-stream");
+    expect((await get(pdf.id, "?download=1")).headers.get("content-disposition")).toMatch(/^attachment/);
+    expect((await get("x".repeat(32))).status).toBe(404);
+    expect((await fetch(`${base}/api/uploads/${pdf.id}`)).status).toBe(401);
+  });
+});

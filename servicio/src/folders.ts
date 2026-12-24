@@ -1,12 +1,53 @@
-// Juntar carpetas repetidas de una cuenta (las que dejan los distintos clientes en un mismo buzón: «enviados» y
-// «Elementos enviados», «Archive» y «Archivo»…): pasa todos los correos de una a otra y borra la que queda vacía.
-// Solo por la API de administración.
+// Carpetas de una cuenta: crearlas, decidir a cuáles se puede mover un correo y juntar las repetidas (las que dejan los
+// distintos clientes en un mismo buzón: «enviados» y «Elementos enviados», «Archive» y «Archivo»…), que pasa todos los
+// correos de una a otra y borra la que queda vacía. Juntar, solo por la API de administración.
 
+import type { ListResponse } from "imapflow";
 import type { Account } from "./config.js";
-import { withConnection } from "./imap.js";
+import { withConnection, withImap } from "./imap.js";
 import type { SecretStore } from "./secrets.js";
 import { NON_MAIL, specialUseOf } from "./sync.js";
 import { HttpError } from "./web.js";
+
+// A la papelera y al correo no deseado se va con sus botones, que hacen algo más que mover; en las otras no se dejan correos.
+const NOT_A_DESTINATION = new Set(["\\Trash", "\\Junk", "\\Drafts", "\\Sent", "\\All", "\\Flagged", "\\Important"]);
+
+/** Se puede mover un correo a esa carpeta (en Gmail, a esa etiqueta). */
+export function isDestination(f: ListResponse, account: Account): boolean {
+  if (f.flags.has("\\Noselect") || f.flags.has("\\NonExistent") || NON_MAIL.test(f.path)) return false;
+  return !NOT_A_DESTINATION.has(specialUseOf(f, account) ?? "");
+}
+
+/** Crea una carpeta (en Gmail, una etiqueta), dentro de `parent` si se da, y devuelve su ruta. */
+export async function createFolder(account: Account, secrets: SecretStore, rawName: string, parent?: string): Promise<{ path: string }> {
+  const name = rawName.normalize("NFC").trim();
+  if (!name) throw new HttpError(400, "Falta el nombre de la carpeta");
+  if (name.length > 100) throw new HttpError(400, "El nombre de la carpeta es demasiado largo");
+  if (/[\u0000-\u001f\u007f]/.test(name) || name.startsWith("\\")) throw new HttpError(400, "Ese nombre no vale para una carpeta");
+  return withImap(account, secrets, async (client) => {
+    const list = await client.list();
+    const delimiter = list.find((f) => f.delimiter)?.delimiter || "/";
+    if (name.includes(delimiter)) throw new HttpError(400, `El nombre no puede llevar «${delimiter}»: elige dentro de qué carpeta va`);
+    if (parent !== undefined) {
+      const up = list.find((f) => f.path === parent);
+      if (!up) throw new HttpError(404, `No existe la carpeta «${parent}»`);
+      if (up.flags.has("\\Noinferiors")) throw new HttpError(400, `«${parent}» no admite subcarpetas`);
+    }
+    const path = parent === undefined ? name : `${parent}${delimiter}${name}`;
+    const exists = (p: string) => list.some((f) => f.path.toLowerCase() === p.toLowerCase());
+    if (exists(path)) throw new HttpError(409, `Ya existe la carpeta «${name}»`);
+    try {
+      const made = await client.mailboxCreate(path);
+      if (!made) throw new Error("sin conexión con el servidor");
+      if (!made.created) throw new HttpError(409, `Ya existe la carpeta «${name}»`);
+      return { path: made.path };
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      const e = err as { responseText?: string; message?: string };
+      throw new HttpError(502, `El servidor no ha creado la carpeta: ${e.responseText ?? e.message}`);
+    }
+  });
+}
 
 export interface MergeResult {
   from: string;

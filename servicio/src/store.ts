@@ -94,6 +94,16 @@ export interface Pin {
   messageId: string;
 }
 
+/** Cuántos correos hay sin leer (folders, views, labels) y en total (totalFolders, totals, totalLabels). */
+export interface AccountCounts {
+  folders: Record<string, number>;
+  views: Partial<Record<View, number>>;
+  labels: Record<string, number>;
+  totalFolders: Record<string, number>;
+  totals: Partial<Record<View, number>>;
+  totalLabels: Record<string, number>;
+}
+
 /** Vistas que reúnen la misma carpeta de todas las cuentas. En Gmail, las que son etiquetas de \All. */
 export const VIEWS = {
   inbox: { special: "\\Inbox", label: "\\Inbox" },
@@ -228,6 +238,11 @@ CREATE INDEX IF NOT EXISTS messages_by_thread ON messages (account, thread_id);
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
   subject, sender, recipients, body,
   tokenize = 'unicode61 remove_diacritics 2'
+);
+CREATE TABLE IF NOT EXISTS labels (
+  account TEXT NOT NULL,
+  name TEXT NOT NULL,
+  PRIMARY KEY (account, name)
 );
 CREATE TABLE IF NOT EXISTS pins (
   account TEXT NOT NULL,
@@ -405,6 +420,7 @@ export class Store {
         this.db.prepare("DELETE FROM messages_fts WHERE rowid IN (SELECT rowid FROM messages WHERE account = ?)").run(account);
         this.db.prepare("DELETE FROM messages WHERE account = ?").run(account);
         this.db.prepare("DELETE FROM folders WHERE account = ?").run(account);
+        this.db.prepare("DELETE FROM labels WHERE account = ?").run(account);
       })();
       this.changed();
     }
@@ -761,38 +777,62 @@ export class Store {
   }
 
   /**
-   * Correos sin leer por cuenta y carpeta, y en Gmail por vista (etiquetas de \All).
-   * `totals` cuenta todos los correos de las vistas en las que importa cuántos hay, no cuántos sin leer (borradores).
+   * Correos sin leer y totales de cada cuenta por carpeta, por vista (en Gmail, las etiquetas de \\All) y por etiqueta
+   * de Gmail. Solo salen los que no son cero.
    */
-  unreadCounts(): Record<string, { folders: Record<string, number>; views: Partial<Record<View, number>>; totals: Partial<Record<View, number>> }> {
-    const out: Record<string, { folders: Record<string, number>; views: Partial<Record<View, number>>; totals: Partial<Record<View, number>> }> = {};
-    const entry = (a: string) => (out[a] ??= { folders: {}, views: {}, totals: {} });
-    for (const r of this.db.prepare("SELECT account, folder, count(*) AS n FROM messages WHERE seen = 0 GROUP BY account, folder").all() as { account: string; folder: string; n: number }[]) {
-      entry(r.account).folders[r.folder] = r.n;
-    }
-    const inView = (view: View, onlyUnread: boolean) => {
-      const v = VIEWS[view];
-      return this.db
-        .prepare(
-          `SELECT m.account, count(*) AS n FROM messages m WHERE ${onlyUnread ? "m.seen = 0 AND" : ""} (
-             EXISTS (SELECT 1 FROM folders f WHERE f.account = m.account AND f.path = m.folder AND f.special_use = ?)
-             OR (? IS NOT NULL AND EXISTS (SELECT 1 FROM folders f WHERE f.account = m.account AND f.path = m.folder AND f.special_use = '\\All')
-                 AND EXISTS (SELECT 1 FROM json_each(m.labels) WHERE value = ?)))
-           GROUP BY m.account`,
-        )
-        .all(v.special, v.label, v.label) as { account: string; n: number }[];
+  counts(): Record<string, AccountCounts> {
+    const out: Record<string, AccountCounts> = {};
+    const entry = (a: string) => (out[a] ??= { folders: {}, views: {}, labels: {}, totalFolders: {}, totals: {}, totalLabels: {} });
+    type Counted = { account: string; key: string; total: number; unread: number };
+    const add = (rows: Counted[], unread: "folders" | "views" | "labels", total: "totalFolders" | "totals" | "totalLabels") => {
+      for (const r of rows) {
+        const e = entry(r.account);
+        (e[total] as Record<string, number>)[r.key] = r.total;
+        if (r.unread) (e[unread] as Record<string, number>)[r.key] = r.unread;
+      }
     };
-    for (const view of ["inbox", "drafts", "junk"] as const) for (const r of inView(view, true)) entry(r.account).views[view] = r.n;
-    for (const r of inView("drafts", false)) entry(r.account).totals.drafts = r.n;
+    const N = "count(*) AS total, sum(m.seen = 0) AS unread";
+    add(this.db.prepare(`SELECT m.account, m.folder AS key, ${N} FROM messages m GROUP BY m.account, m.folder`).all() as Counted[], "folders", "totalFolders");
+    add(
+      this.db.prepare(`SELECT m.account, j.value AS key, ${N} FROM messages m, json_each(m.labels) j WHERE substr(j.value, 1, 1) <> '\\' GROUP BY m.account, j.value`).all() as Counted[],
+      "labels",
+      "totalLabels",
+    );
+    for (const [view, v] of Object.entries(VIEWS)) {
+      const where =
+        view === "flagged"
+          ? "m.flagged = 1"
+          : `EXISTS (SELECT 1 FROM folders f WHERE f.account = m.account AND f.path = m.folder AND f.special_use = @special)
+             OR (@label IS NOT NULL AND EXISTS (SELECT 1 FROM folders f WHERE f.account = m.account AND f.path = m.folder AND f.special_use = '\\All')
+                 AND EXISTS (SELECT 1 FROM json_each(m.labels) WHERE value = @label))`;
+      const params = view === "flagged" ? {} : { special: v.special, label: v.label };
+      const rows = this.db.prepare(`SELECT m.account, ${N} FROM messages m WHERE ${where} GROUP BY m.account`).all(params) as Omit<Counted, "key">[];
+      add(rows.map((r) => ({ ...r, key: view })), "views", "totals");
+    }
     return out;
   }
 
-  /** Etiquetas propias de una cuenta de Gmail (sin las del sistema, que empiezan por «\»). */
+  /** Etiquetas propias de una cuenta de Gmail (sin las del sistema, que empiezan por «\»), también las vacías. */
   labels(account: string): string[] {
     const rows = this.db
-      .prepare("SELECT DISTINCT j.value AS label FROM messages m, json_each(m.labels) j WHERE m.account = ? ORDER BY 1")
-      .all(account) as { label: string }[];
+      .prepare(
+        `SELECT name AS label FROM labels WHERE account = @account
+         UNION SELECT j.value AS label FROM messages m, json_each(m.labels) j WHERE m.account = @account ORDER BY 1`,
+      )
+      .all({ account }) as { label: string }[];
     return rows.map((r) => r.label).filter((l) => !l.startsWith("\\"));
+  }
+
+  /** Las etiquetas que tiene la cuenta en Gmail: así salen también las que no llevan ningún correo de la copia. */
+  setLabels(account: string, names: string[]): void {
+    this.db.transaction(() => {
+      this.db.prepare("DELETE FROM labels WHERE account = ?").run(account);
+      for (const name of names) this.addLabel(account, name);
+    })();
+  }
+
+  addLabel(account: string, name: string): void {
+    this.db.prepare("INSERT OR IGNORE INTO labels (account, name) VALUES (?, ?)").run(account, name);
   }
 
   /** El id de un correo (no borrador) de la cuenta por su Message-ID, o null si no está en la copia. */

@@ -103,8 +103,11 @@ export interface MailboxAccount {
   labels: string[];
   unread: Partial<Record<View, number>>;
   unreadFolders: Record<string, number>;
-  /** Total de correos en las vistas que muestran cuántos hay y no cuántos sin leer (borradores). */
+  unreadLabels: Record<string, number>;
+  /** Cuántos correos hay en la copia (los últimos 90 días), leídos o no, por vista, carpeta y etiqueta. */
   totals: Partial<Record<View, number>>;
+  totalFolders: Record<string, number>;
+  totalLabels: Record<string, number>;
 }
 
 export interface Mailboxes {
@@ -222,6 +225,11 @@ export interface PgpReadResult {
 
 export function partUrl(id: string, part: string, download = false): string {
   return `/api/messages/${encodeURIComponent(id)}/parts/${encodeURIComponent(part)}${download ? "?download=1" : ""}`;
+}
+
+/** Un adjunto de lo que se está escribiendo, ya subido. */
+export function uploadUrl(id: string, download = false): string {
+  return `/api/uploads/${encodeURIComponent(id)}${download ? "?download=1" : ""}`;
 }
 
 export function emlUrl(id: string): string {

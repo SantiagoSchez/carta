@@ -20,6 +20,8 @@ interface Props {
   remove: (id: string) => void;
   reload: () => void;
   onRemove: (id: string, kind: "trash" | "archive" | "junk" | "not-junk") => Promise<void>;
+  /** Abre «Mover a…» para la conversación. */
+  onMove: (c: { id: string; account: string; folder: string }) => void;
   /** Abre el editor: «reply:<id>», «replyall:<id>», «forward:<id>», «draft:<id>». */
   onCompose: (spec: string) => void;
   /** Envía un borrador directamente, sin abrir el editor. */
@@ -39,7 +41,7 @@ interface Props {
 
 const enc = encodeURIComponent;
 
-export function Reader({ route, go, accounts, version, patch, remove, reload, onRemove, onCompose, onSendDraft, pendingDrafts, twb, twbActions, say, jump, onActiveChange }: Props) {
+export function Reader({ route, go, accounts, version, patch, remove, reload, onRemove, onMove, onCompose, onSendDraft, pendingDrafts, twb, twbActions, say, jump, onActiveChange }: Props) {
   const id = route.m;
   const paneRef = useRef<HTMLElement>(null);
   const [detail, setDetail] = useState<MessageDetail | null>(null);
@@ -448,6 +450,12 @@ export function Reader({ route, go, accounts, version, patch, remove, reload, on
                 <button className="tool secondary-tool" title="Archivar" onClick={() => void onRemove(detail.id, "archive")} disabled={busy}>
                   <Icon name="archive" />
                   <span>Archivar</span>
+                </button>
+              )}
+              {!inDrafts && (
+                <button className="tool secondary-tool" title="Mover a…" onClick={() => onMove(detail)} disabled={busy}>
+                  <Icon name="move" />
+                  <span>Mover a…</span>
                 </button>
               )}
               {inJunk ? (

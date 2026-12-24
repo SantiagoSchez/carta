@@ -18,6 +18,8 @@ const PATHS = {
   junk: "M4 8l3-4h10l3 4v11H4zM4 8h16M9 12l6 6M15 12l-6 6",
   clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2",
   folder: "M3 6h6l2 2h10v11H3z",
+  plus: "M12 5v14M5 12h14",
+  move: "M11 19H3V6h6l2 2h10v4M14 17h7M18 14l3 3-3 3",
   tag: "M3 12V4h8l10 10-8 8zM7.5 8.5a1 1 0 1 0 0-.01",
   all: "M4 5h16M4 10h16M4 15h16M4 20h10",
   filter: "M4 6h16M7 12h10M10 18h4",

@@ -65,6 +65,18 @@ export function title(route: Route, accounts: MailboxAccount[]): string {
   return VIEW_NAMES[route.view ?? "inbox"];
 }
 
+/** Adónde se puede mover un correo de la cuenta (el servidor aplica la misma regla: isDestination, en folders.ts). */
+export function destinations(a: MailboxAccount): { path: string; name: string; icon: IconName }[] {
+  const inbox = { path: "INBOX", name: VIEW_NAMES.inbox, icon: VIEW_ICONS.inbox };
+  if (a.gmail) return [inbox, ...a.labels.map((l) => ({ path: l, name: l, icon: "tag" as const }))];
+  return [
+    inbox,
+    ...a.folders
+      .filter((f) => f.path.toUpperCase() !== "INBOX" && (!f.specialUse || f.specialUse === "\\Archive"))
+      .map((f) => ({ path: f.path, name: f.specialUse ? folderName(f.path, f.specialUse) : f.path, icon: folderIcon(f.path, f.specialUse) })),
+  ];
+}
+
 /** La carpeta tiene ese uso especial (\\Trash, \\Archive…) en su cuenta. */
 export function isSpecial(accounts: MailboxAccount[], account: string | undefined, folder: string | undefined, use: string): boolean {
   if (!account || !folder) return false;

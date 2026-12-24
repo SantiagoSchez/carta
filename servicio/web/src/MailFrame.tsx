@@ -5,6 +5,7 @@
 
 import { useEffect, useMemo, useRef } from "react";
 import type { PartRef } from "./api";
+import { forwardKeys } from "./shortcuts";
 
 export interface Prepared {
   html: string;
@@ -116,6 +117,7 @@ export function MailFrame({ html, title }: { html: string; title: string }) {
       const wrap = doc?.getElementById("__correo");
       if (!doc || !wrap || doc === watched) return false;
       watched = doc;
+      forwardKeys(doc, frame);
       fit();
       observer?.disconnect();
       observer = new ResizeObserver(fit);

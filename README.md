@@ -65,8 +65,9 @@
 - **Búsqueda instantánea** sobre la copia local, con `de:`, `para:`, `asunto:` y `tiene:adjuntos`.
 - **Al momento**: el servidor vigila cada bandeja de entrada y la lista se refresca sola, sin recargar.
 - **Imágenes de fuera bloqueadas** hasta que las pides: una vez, siempre para ese remitente o para todo su dominio.
+- **Carpetas**: mueve conversaciones entre ellas, crea las que te falten y mira de un vistazo cuántos correos hay sin leer, o en total, en cada una.
 - **Correo no deseado** con memoria: al marcar un correo, los siguientes de ese remitente van a su sitio.
-- **Deshacer** al archivar, eliminar o marcar como no deseado. También se puede imprimir, y ver o descargar el `.eml`.
+- **Deshacer** al archivar, eliminar, mover o marcar como no deseado. También se puede imprimir, y ver o descargar el `.eml`.
 
 ### ✍️ Escribir
 
@@ -79,7 +80,7 @@
 
 ### 🎛️ A tu gusto
 
-Tema claro, oscuro o el del sistema, cuatro paletas y gestos distintos en cada dispositivo. Las cuentas, las firmas y todo lo demás se configuran desde los ajustes de la app.
+Tema claro, oscuro o el del sistema, cuatro paletas, y gestos y atajos de teclado distintos en cada dispositivo. De fábrica, los atajos son los de Gmail: `c` escribe, `j` y `k` recorren la lista, `r` responde, `e` archiva y `#` elimina. Las cuentas, las firmas y todo lo demás se configuran desde los ajustes de la app.
 
 ## Claude y el correo
 

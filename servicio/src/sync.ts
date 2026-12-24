@@ -32,6 +32,11 @@ export function syncedFolders(account: Account, list: ListResponse[]): ListRespo
   return list.filter((f) => !f.flags.has("\\Noselect") && !f.flags.has("\\NonExistent") && !NON_MAIL.test(f.path));
 }
 
+/** Las etiquetas propias de una cuenta de Gmail: sus carpetas IMAP que no son del sistema. */
+export function gmailLabels(list: ListResponse[]): string[] {
+  return list.filter((f) => !f.specialUse && !f.flags.has("\\Noselect") && f.path.toUpperCase() !== "INBOX" && !/^\[(gmail|google mail)\]/i.test(f.path)).map((f) => f.path);
+}
+
 /** [1,2,3,7,9,10] → "1:3,7,9:10", para no mandar miles de UID sueltos. */
 export function uidRange(uids: number[]): string {
   const sorted = [...new Set(uids)].sort((a, b) => a - b);
@@ -269,6 +274,7 @@ export class Syncer {
       await withConnection(account, this.deps.secrets, async (client) => {
         const allFolders = await client.list();
         const folders = syncedFolders(account, allFolders);
+        if (account.gmail) this.deps.store.setLabels(account.id, gmailLabels(allFolders));
         const keep = new Set(folders.map((f) => f.path));
         for (const f of this.deps.store.folders(account.id)) if (!keep.has(f.path)) this.deps.store.dropFolder(account.id, f.path);
         const errors: string[] = [];

@@ -21,8 +21,8 @@ interface Props {
   onChange: (html: string) => void;
   /** Ficheros soltados o pegados que no son imágenes: van como adjuntos. */
   onFiles: (files: File[]) => void;
-  /** Ctrl/Cmd + Intro. */
-  onSend: () => void;
+  /** Se llama con cada tecla antes que nada; devuelve true si la ha usado (el atajo de enviar). */
+  onKey: (e: KeyboardEvent) => boolean;
   /** Mayúsculas + Tab: vuelve al campo de antes (el asunto), sin pasar por la barra de formato. */
   onBack?: () => void;
   label: string;
@@ -47,10 +47,10 @@ function shell(initial: string, font: Props["font"], images: string[]): string {
   return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html{color-scheme:light;height:auto;overflow-y:hidden;overflow-x:auto;scrollbar-width:thin}body{margin:0;padding:14px 18px 28px;min-height:260px;box-sizing:border-box;background:#fff;color:#000;font-family:${family};font-size:${size};line-height:1.35;overflow-wrap:anywhere;outline:none;caret-color:#0f6cbd}img{max-width:100%;height:auto}blockquote{margin:0 0 0 .8em;padding-left:.8em;border-left:2px solid #c8c8c8}a{color:#0563c1}</style></head><body contenteditable="true" spellcheck="true">${initial}</body></html>`;
 }
 
-export const Editor = forwardRef<EditorHandle, Props>(function Editor({ initial, font, images, onChange, onFiles, onSend, onBack, label }, ref) {
+export const Editor = forwardRef<EditorHandle, Props>(function Editor({ initial, font, images, onChange, onFiles, onKey, onBack, label }, ref) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const handlers = useRef({ onChange, onFiles, onSend, onBack });
-  handlers.current = { onChange, onFiles, onSend, onBack };
+  const handlers = useRef({ onChange, onFiles, onKey, onBack });
+  handlers.current = { onChange, onFiles, onKey, onBack };
   // El documento se monta una vez: lo de dentro es del usuario y no se repinta desde React.
   const srcdoc = useRef(shell(initial, font, images));
 
@@ -119,12 +119,11 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ initial,
       fit();
       d.addEventListener("input", () => handlers.current.onChange(d.body.innerHTML));
       d.addEventListener("keydown", (e) => {
-        if (e.key === "Tab" && e.shiftKey && handlers.current.onBack) {
+        if (handlers.current.onKey(e)) {
+          e.preventDefault();
+        } else if (e.key === "Tab" && e.shiftKey && handlers.current.onBack) {
           e.preventDefault();
           handlers.current.onBack();
-        } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-          e.preventDefault();
-          handlers.current.onSend();
         } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
           e.preventDefault();
           const url = prompt("Dirección del enlace");

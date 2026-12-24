@@ -14,6 +14,7 @@ interface Props {
   onSync: () => void;
   onClose: () => void;
   onCompose: () => void;
+  onNewFolder: (account: string) => void;
 }
 
 const COLLAPSED_KEY = "correo.plegados";
@@ -31,7 +32,19 @@ function useCollapsed(): [Set<string>, (id: string) => void] {
   return [set, toggle];
 }
 
-function NavItem({ to, go, active, icon, label, count, indent = 0 }: { to: Route; go: (r: Route) => void; active: boolean; icon: IconName; label: string; count?: number; indent?: number }) {
+interface Count {
+  unread: number;
+  total: number;
+}
+
+/** Un solo número: los no leídos, en negrita, o, si está todo leído, cuántos hay. */
+function CountBadge({ unread, total }: Count) {
+  if (unread) return <span className="count" title={`${unread} sin leer de ${total}`}>{unread}</span>;
+  if (total) return <span className="count total" title={total === 1 ? "1 correo, leído" : `${total} correos, todos leídos`}>{total}</span>;
+  return null;
+}
+
+function NavItem({ to, go, active, icon, label, count, indent = 0 }: { to: Route; go: (r: Route) => void; active: boolean; icon: IconName; label: string; count?: Count; indent?: number }) {
   return (
     <li>
       <a
@@ -47,17 +60,10 @@ function NavItem({ to, go, active, icon, label, count, indent = 0 }: { to: Route
       >
         <Icon name={icon} size={18} />
         <span className="nav-label">{label}</span>
-        {!!count && <span className="count">{count}</span>}
+        {count && <CountBadge {...count} />}
       </a>
     </li>
   );
-}
-
-/** No leídos de una vista en una cuenta: en Gmail, la etiqueta; en las demás, la suma de sus carpetas. */
-function unreadIn(a: MailboxAccount, view: View): number {
-  if (view === "inbox" && a.unread.inbox !== undefined) return a.unread.inbox;
-  const special = VIEW_ORDER.find((v) => v.view === view)?.special;
-  return a.folders.filter((f) => f.specialUse === special).reduce((n, f) => n + (a.unreadFolders[f.path] ?? 0), 0);
 }
 
 /** Las vistas que tiene una cuenta: las de Gmail son etiquetas de \All (más su papelera y spam). */
@@ -65,15 +71,11 @@ function accountViews(a: MailboxAccount): View[] {
   return VIEW_ORDER.filter(({ view, special }) => (a.gmail && (view === "inbox" || view === "drafts" || view === "sent")) || a.folders.some((f) => f.specialUse === special)).map((v) => v.view);
 }
 
-/** El número que lleva una vista: los no leídos, salvo en borradores, que lleva cuántos hay (como Outlook). */
-function countIn(a: MailboxAccount, view: View): number {
-  if (view === "drafts") return a.totals.drafts ?? 0;
-  return COUNTED.includes(view) ? unreadIn(a, view) : 0;
+function countIn(accounts: MailboxAccount[], view: View): Count {
+  return accounts.reduce((n, a) => ({ unread: n.unread + (a.unread[view] ?? 0), total: n.total + (a.totals[view] ?? 0) }), { unread: 0, total: 0 });
 }
 
-const COUNTED: View[] = ["inbox", "junk"];
-
-export function Sidebar({ data, version, route, go, onSync, onClose, onCompose }: Props) {
+export function Sidebar({ data, version, route, go, onSync, onClose, onCompose, onNewFolder }: Props) {
   const accounts = data?.accounts ?? [];
   const sync = data?.sync ?? {};
   const [collapsed, toggle] = useCollapsed();
@@ -145,7 +147,7 @@ export function Sidebar({ data, version, route, go, onSync, onClose, onCompose }
           {!collapsed.has("todas") && (
             <ul className="nav-list">
               {[...unifiedViews, "flagged" as View].map((v) => (
-                <NavItem key={v} to={{ page: "mail", view: v }} go={go} active={isView(v)} icon={VIEW_ICONS[v]} label={VIEW_NAMES[v]} count={accounts.reduce((n, a) => n + countIn(a, v), 0)} />
+                <NavItem key={v} to={{ page: "mail", view: v }} go={go} active={isView(v)} icon={VIEW_ICONS[v]} label={VIEW_NAMES[v]} count={countIn(accounts, v)} />
               ))}
             </ul>
           )}
@@ -167,7 +169,7 @@ export function Sidebar({ data, version, route, go, onSync, onClose, onCompose }
               {open && (
                 <ul className="nav-list">
                   {accountViews(a).map((v) => (
-                    <NavItem key={v} to={{ page: "mail", view: v, account: a.id }} go={go} active={isView(v, a.id)} icon={VIEW_ICONS[v]} label={VIEW_NAMES[v]} count={countIn(a, v)} />
+                    <NavItem key={v} to={{ page: "mail", view: v, account: a.id }} go={go} active={isView(v, a.id)} icon={VIEW_ICONS[v]} label={VIEW_NAMES[v]} count={countIn([a], v)} />
                   ))}
                   {others.map((f) => (
                     <NavItem
@@ -177,13 +179,19 @@ export function Sidebar({ data, version, route, go, onSync, onClose, onCompose }
                       active={plain && route.account === a.id && route.folder === f.path}
                       icon={folderIcon(f.path, f.specialUse)}
                       label={folderName(f.path, f.specialUse)}
-                      count={a.unreadFolders[f.path]}
+                      count={{ unread: a.unreadFolders[f.path] ?? 0, total: a.totalFolders[f.path] ?? 0 }}
                       indent={f.path.split("/").length - 1}
                     />
                   ))}
                   {a.labels.map((l) => (
-                    <NavItem key={l} to={{ page: "mail", account: a.id, label: l }} go={go} active={plain && route.account === a.id && route.label === l} icon="tag" label={l} />
+                    <NavItem key={l} to={{ page: "mail", account: a.id, label: l }} go={go} active={plain && route.account === a.id && route.label === l} icon="tag" label={l} count={{ unread: a.unreadLabels[l] ?? 0, total: a.totalLabels[l] ?? 0 }} />
                   ))}
+                  <li>
+                    <button className="nav-link nav-new" onClick={() => onNewFolder(a.id)}>
+                      <Icon name="plus" size={18} />
+                      <span className="nav-label">{a.gmail ? "Nueva etiqueta" : "Nueva carpeta"}</span>
+                    </button>
+                  </li>
                 </ul>
               )}
             </section>

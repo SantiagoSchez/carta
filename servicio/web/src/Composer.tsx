@@ -4,12 +4,13 @@
 // unos segundos por si se deshace.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type MailboxAccount, type PgpRecipientCheck } from "./api";
+import { api, partUrl, uploadUrl, type MailboxAccount, type PgpRecipientCheck } from "./api";
 import { AddressField, splitAddress, validAddress } from "./AddressField";
 import { Editor, type EditorHandle } from "./Editor";
-import { accountColor, bytes } from "./format";
+import { accountColor, bytes, previewable } from "./format";
 import { Icon, type IconName } from "./Icon";
 import { accountLabel } from "./names";
+import { loadShortcuts, shortcutFor } from "./shortcuts";
 
 // Las fuentes que ofrece Outlook y se ven en casi cualquier equipo; Aptos, con sus nombres alternativos.
 const FONTS: [string, string][] = [
@@ -97,6 +98,10 @@ async function upload(file: File): Promise<AttachmentRef> {
   const data = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
   if (!res.ok || !data.id) throw new Error(data.error ?? `Error ${res.status}`);
   return { upload: data.id };
+}
+
+function attachmentUrl(ref: AttachmentRef, download: boolean): string {
+  return "upload" in ref ? uploadUrl(ref.upload, download) : partUrl(ref.message, ref.part, download);
 }
 
 const TITLES: Record<ComposeMode, string> = { new: "Correo nuevo", reply: "Responder", replyall: "Responder a todos", forward: "Reenviar", draft: "Borrador" };
@@ -363,7 +368,26 @@ function ComposerForm({ spec, accounts, start, onClose, onSend, onDraftSaved, sa
     }
   }
 
+  /** El atajo de enviar (Ctrl+Intro, si no se ha cambiado), en el asunto y en el cuerpo. */
+  function sendKey(e: KeyboardEvent): boolean {
+    if (!shortcutFor(e, loadShortcuts(), (id) => id === "send")) return false;
+    if (!e.repeat) void send();
+    return true;
+  }
+
+  const sending = useRef(false);
   async function send() {
+    // Dos pulsaciones seguidas, mientras se comprueba o se guarda algo, no lo envían dos veces.
+    if (sending.current || closed.current) return;
+    sending.current = true;
+    try {
+      await trySend();
+    } finally {
+      sending.current = false;
+    }
+  }
+
+  async function trySend() {
     const l = latest.current;
     if (l.files.some((f) => !f.ref && !f.error)) return say("Espera a que terminen de subir los adjuntos", true);
     if (l.files.some((f) => f.error)) return say("Quita los adjuntos que no se han podido subir", true);
@@ -556,6 +580,7 @@ function ComposerForm({ spec, accounts, start, onClose, onSend, onDraftSaved, sa
               value={subject}
               onChange={(e) => set(setSubject)(e.target.value)}
               onKeyDown={(e) => {
+                if (sendKey(e.nativeEvent)) return e.preventDefault();
                 // Del asunto, Tab lleva al cuerpo sin pasar por la barra de formato (como en Outlook).
                 if (e.key === "Tab" && !e.shiftKey) {
                   e.preventDefault();
@@ -596,7 +621,19 @@ function ComposerForm({ spec, accounts, start, onClose, onSend, onDraftSaved, sa
             {files.map((f) => (
               <li key={f.key} className={f.error ? "error" : f.ref ? "" : "uploading"} title={f.error ?? f.filename}>
                 <Icon name="clip" size={16} />
-                <span className="att-name">{f.filename}</span>
+                {f.ref ? (
+                  // Lo que el navegador sabe enseñar se abre en otra pestaña; lo demás se descarga.
+                  <a
+                    className="att-name"
+                    href={attachmentUrl(f.ref, !previewable(f.filename))}
+                    title={previewable(f.filename) ? `Ver ${f.filename}` : `Descargar ${f.filename}`}
+                    {...(previewable(f.filename) ? { target: "_blank", rel: "noopener" } : { download: f.filename })}
+                  >
+                    {f.filename}
+                  </a>
+                ) : (
+                  <span className="att-name">{f.filename}</span>
+                )}
                 <span className="att-size">{f.error ? "No se ha subido" : f.ref ? bytes(f.size) : "Subiendo…"}</span>
                 <button
                   type="button"
@@ -670,7 +707,7 @@ function ComposerForm({ spec, accounts, start, onClose, onSend, onDraftSaved, sa
           {tool("clearFormat", "Quitar el formato", fmt("removeFormat"))}
         </div>
 
-        <Editor ref={editor} initial={start.html} font={start.font} images={start.signatureImages ?? []} onChange={onEditorChange} onFiles={(f) => void addFiles(f)} onSend={() => void send()} onBack={() => subjectInput.current?.focus()} label="Cuerpo del correo" />
+        <Editor ref={editor} initial={start.html} font={start.font} images={start.signatureImages ?? []} onChange={onEditorChange} onFiles={(f) => void addFiles(f)} onKey={sendKey} onBack={() => subjectInput.current?.focus()} label="Cuerpo del correo" />
       </div>
     </section>
   );

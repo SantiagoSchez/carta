@@ -67,6 +67,11 @@ export function avatarColor(address: string | undefined): string {
 }
 
 const monthYear = new Intl.DateTimeFormat("es-ES", { month: "long", year: "numeric" });
+/** El navegador sabe enseñarlo en una pestaña (el servidor da el tipo según la extensión: attachmentHeaders, en web.ts). */
+export function previewable(filename: string): boolean {
+  return /\.(pdf|png|jpe?g|gif|webp|avif|bmp|svg|txt|csv|md|log)$/i.test(filename);
+}
+
 const month = new Intl.DateTimeFormat("es-ES", { month: "long" });
 
 /** Grupo de fecha de la lista, como Outlook: Hoy, Ayer, Esta semana, La semana pasada, Este mes, El mes pasado y,

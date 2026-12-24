@@ -704,6 +704,22 @@ label,
   color: var(--accent);
 }
 
+/* Todo leído: cuántos hay, sin destacar. */
+.count.total {
+  font-weight: 400;
+  color: var(--ink-2);
+}
+
+.nav-new {
+  width: 100%;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  text-align: left;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
 .count.warn {
   color: var(--danger);
 }
@@ -1282,7 +1298,7 @@ label,
 
 .message-head-wrap:hover .row-top,
 .message-head-wrap:has(:focus-visible) .row-top {
-  padding-right: 3.5rem;
+  padding-right: 5.1rem;
 }
 
 /* Con el ratón encima, o al llegar con el teclado; el foco que deja un clic no las deja fijas. */
@@ -1992,6 +2008,10 @@ label,
 }
 
 @container reader (max-width: 420px) {
+  .reader-toolbar .toolbar-row:not(.twb-row) {
+    gap: 0;
+  }
+
   .reader-toolbar .tool {
     padding: 0.45rem;
   }
@@ -2844,6 +2864,15 @@ label,
   white-space: nowrap;
 }
 
+.compose-files a.att-name {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.compose-files a.att-name:hover {
+  text-decoration: underline;
+}
+
 .format-bar {
   position: sticky;
   top: 3.5rem;
@@ -3028,6 +3057,93 @@ label,
 
 .twb-dialog::backdrop {
   background: rgb(0 0 0 / 0.35);
+}
+
+/* «Mover a…» */
+
+.move-list {
+  height: min(20rem, 45dvh);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+
+.move-list li {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-height: 2.4rem;
+  padding: 0.3rem 0.6rem;
+  border-radius: var(--radius);
+}
+
+.move-list li[role="option"] {
+  cursor: pointer;
+}
+
+.move-list li.active {
+  background: var(--accent-tint);
+}
+
+.move-list li .icon {
+  flex: none;
+  color: var(--ink-2);
+}
+
+.move-list li span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Ajustes › Atajos */
+
+.shortcut-list {
+  max-width: 36rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shortcut-list li {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 3rem;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.shortcut-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.shortcut-key {
+  min-width: 3rem;
+  padding: 0.3rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--field);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.shortcut-key.none {
+  font-weight: 400;
+  color: var(--ink-2);
+}
+
+.shortcut-key.recording {
+  border-color: var(--accent);
+  background: var(--accent-tint);
+  font-weight: 400;
 }
 
 /* Visor modal de .eml */

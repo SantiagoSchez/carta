@@ -6,6 +6,8 @@ import { Composer, type ComposeSnapshot, type Outgoing } from "./Composer";
 import { undoSeconds } from "./sending";
 import type { Theme } from "./theme";
 import { MessageList } from "./MessageList";
+import { MoveDialog, NewFolderDialog } from "./FolderDialogs";
+import { loadShortcuts, shortcutFor } from "./shortcuts";
 import { isSpecial, title } from "./names";
 import type { SwipeAction } from "./swipe";
 import { Reader } from "./Reader";
@@ -289,9 +291,13 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
   const inArchive = route.view === "archive" || isSpecial(accounts, route.account, route.folder, "\\Archive");
   const unavailable: SwipeAction[] = [...(inTrash ? (["trash"] as const) : []), ...(inArchive ? (["archive"] as const) : [])];
 
-  /** A la papelera, al archivo, a correo no deseado o de vuelta a la bandeja: se quita de la lista enseguida y, si estaba abierta, se pasa a la siguiente (en escritorio). */
+  // «Mover a…»: la conversación que se mueve, mientras se elige la carpeta. Y la cuenta en la que se crea una carpeta.
+  const [moving, setMoving] = useState<{ id: string; account: string; folder: string } | null>(null);
+  const [newFolderIn, setNewFolderIn] = useState<string | null>(null);
+
+  /** A la papelera, al archivo, a correo no deseado, a otra carpeta o de vuelta a la bandeja: se quita de la lista enseguida y, si estaba abierta, se pasa a la siguiente (en escritorio). */
   const removeTo = useCallback(
-    async (id: string, kind: "trash" | "archive" | "junk" | "not-junk") => {
+    async (id: string, kind: "trash" | "archive" | "junk" | "not-junk" | "move", to?: { path: string; name: string }) => {
       const i = list.items.findIndex((m) => matchesConversation(m, id));
       const item = list.items[i];
       const next = list.items[i + 1] ?? list.items[i - 1];
@@ -301,7 +307,7 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
       try {
         const res = await api<{ undo?: unknown; sender?: string | null }>(`/api/messages/${encodeURIComponent(id)}/${kind}`, {
           method: "POST",
-          body: { thread: route.view !== "drafts" },
+          body: { thread: route.view !== "drafts", ...(to ? { to: to.path, label: route.label } : {}) },
         });
         const undo = async () => {
           setToast(null);
@@ -314,8 +320,9 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
             list.reload();
           }
         };
-        const doneText =
-          kind === "trash"
+        const doneText = to
+          ? `Movida a «${to.name}»`
+          : kind === "trash"
             ? "Movida a Elementos eliminados"
             : kind === "archive"
               ? "Archivada"
@@ -329,7 +336,7 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
         say(doneText, false, res.undo ? { label: "Deshacer", run: () => void undo() } : undefined, 8000);
         void refresh();
       } catch (e) {
-        const verb = kind === "trash" ? "eliminar" : kind === "archive" ? "archivar" : kind === "junk" ? "marcar como no deseado" : "mover a la bandeja";
+        const verb = kind === "move" ? "mover" : kind === "trash" ? "eliminar" : kind === "archive" ? "archivar" : kind === "junk" ? "marcar como no deseado" : "mover a la bandeja";
         say(`No se ha podido ${verb}: ${(e as Error).message}`, true);
         list.reload();
       }
@@ -377,35 +384,75 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
     document.title = route.page === "settings" ? "Ajustes · Carta" : `${heading} · Carta`;
   }, [route.page, heading]);
 
-  // Las teclas de siempre: j/k para moverse, u para volver, / para buscar.
+  // Atajos de teclado (Ajustes › Atajos). Escape vuelve siempre a la lista.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
-      if (e.metaKey || e.ctrlKey || e.altKey || target.closest("input, textarea, select, [contenteditable], dialog")) return;
+      if (e.defaultPrevented || target.closest?.("input, textarea, select, [contenteditable], dialog, [role=menu]") || document.querySelector("dialog[open]")) return;
       if (route.page !== "mail" || route.c) return;
+      const id = e.key === "Escape" ? "back" : shortcutFor(e, loadShortcuts(), (x) => x !== "send");
+      if (!id) return;
+      // Siempre: al abrir el editor, la propia tecla no debe escribirse en él.
+      e.preventDefault();
+      // Con la tecla mantenida solo se avanza por la lista: que no se vayan borrando una tras otra.
+      if (e.repeat && id !== "next" && id !== "prev") return;
       const i = list.items.findIndex((m) => matchesConversation(m, route.m));
-      if (e.key === "j" || e.key === "k") {
-        const next = list.items[e.key === "j" ? i + 1 : Math.max(i - 1, 0)];
-        if (next) {
-          onSelectMessage(next.messages?.[0]?.id ?? next.id, false);
-          go({ ...route, m: next.id }, true);
+      const item = list.items[i];
+      const isDraft = !!item?.draft || route.view === "drafts";
+      // Se responde al último correo del hilo que no sea un borrador, como los botones del lector.
+      const answer = (mode: "reply" | "replyall" | "forward") => {
+        const to = item ? (item.messages ? item.messages.find((m) => !m.draft)?.id : item.draft ? undefined : item.id) : route.m;
+        if (to) compose(`${mode}:${to}`);
+      };
+      switch (id) {
+        case "next":
+        case "prev": {
+          const next = list.items[id === "next" ? i + 1 : Math.max(i - 1, 0)];
+          if (next) {
+            onSelectMessage(next.messages?.[0]?.id ?? next.id, false);
+            go({ ...route, m: next.id }, true);
+          }
+          break;
         }
-      } else if (e.key === "u" || e.key === "Escape") {
-        if (route.m) go({ ...route, m: undefined });
-      } else if (e.key === "/") {
-        e.preventDefault();
-        document.querySelector<HTMLInputElement>(".search input")?.focus();
-      } else return;
+        case "back":
+          if (route.m) go({ ...route, m: undefined });
+          break;
+        case "search":
+          document.querySelector<HTMLInputElement>(".search input")?.focus();
+          break;
+        case "compose":
+          compose("new");
+          break;
+        case "reply":
+          answer("reply");
+          break;
+        case "replyAll":
+          answer("replyall");
+          break;
+        case "forward":
+          answer("forward");
+          break;
+        case "trash":
+        case "archive":
+          if (item && !unavailable.includes(id)) void removeTo(item.id, id);
+          break;
+        case "move":
+          if (item && !isDraft) setMoving(item);
+          break;
+      }
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [route, list.items, go]);
+  }, [route, list.items, go, compose, removeTo, onSelectMessage, unavailable]);
+
+  const movingAccount = accounts.find((a) => a.id === moving?.account);
+  const newFolderAccount = accounts.find((a) => a.id === newFolderIn);
 
   return (
     <div className="frame">
       <UpdateBanner {...updates} />
       <div className={`shell ${route.page === "settings" ? "settings-open" : ""} ${route.m || route.c ? "has-message" : ""} ${navOpen ? "nav-open" : ""}`}>
-        <Sidebar data={data} version={updates.info} route={route} go={go} onSync={() => void syncNow()} onClose={() => setNavOpen(false)} onCompose={() => compose("new")} />
+        <Sidebar data={data} version={updates.info} route={route} go={go} onSync={() => void syncNow()} onClose={() => setNavOpen(false)} onCompose={() => compose("new")} onNewFolder={setNewFolderIn} />
         <div className="scrim" onClick={() => setNavOpen(false)} aria-hidden="true" />
         {route.page === "settings" ? (
           <Settings route={route} go={go} mailboxes={data} onChanged={() => void refresh()} onLogout={onLogout} onMenu={() => setNavOpen(true)} theme={theme} setTheme={setTheme} updates={updates} />
@@ -421,6 +468,7 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
               setFilters={setFilters}
               onMenu={() => setNavOpen(true)}
               onRemove={removeTo}
+              onMove={setMoving}
               unavailable={unavailable}
               onCompose={() => compose("new")}
               activeMessage={activeMessage ?? route.m}
@@ -438,6 +486,7 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
                 remove={list.remove}
                 reload={list.reload}
                 onRemove={removeTo}
+                onMove={setMoving}
                 onCompose={compose}
                 onSendDraft={onSendDraft}
                 pendingDrafts={pendingDrafts}
@@ -449,6 +498,30 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
               />
             )}
           </>
+        )}
+        {moving && movingAccount && (
+          <MoveDialog
+            account={movingAccount}
+            current={movingAccount.gmail ? (route.account === moving.account ? route.label : undefined) : moving.folder}
+            onClose={() => setMoving(null)}
+            onCreated={() => void refresh()}
+            onPick={(to) => {
+              setMoving(null);
+              void removeTo(moving.id, "move", to);
+            }}
+          />
+        )}
+        {newFolderAccount && (
+          <NewFolderDialog
+            account={newFolderAccount}
+            onClose={() => setNewFolderIn(null)}
+            onCreated={(path, name) => {
+              setNewFolderIn(null);
+              void refresh();
+              say(`${newFolderAccount.gmail ? "Etiqueta creada" : "Carpeta creada"}: «${name}»`);
+              go({ page: "mail", account: newFolderAccount.id, ...(newFolderAccount.gmail ? { label: path } : { folder: path }) });
+            }}
+          />
         )}
         <TooltipLayer />
         <div className="toast-stack">
