@@ -37,30 +37,51 @@ export function useMailboxes() {
       timer = window.setTimeout(loop, syncing ? 5_000 : 60_000);
     };
     void syncNow().then(loop);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") void syncNow();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    // El navegador vuelve a conectar solo si se corta.
     // Mientras llegan muchos (la primera vuelta inserta por lotes), la lista se recarga como mucho cada segundo y medio.
-    const events = new EventSource("/api/events");
     let changedTimer: number | undefined;
     let lastChanged = 0;
-    events.addEventListener("changed", () => {
+    const onChanged = () => {
       if (changedTimer !== undefined) return;
       changedTimer = window.setTimeout(() => {
         changedTimer = undefined;
         lastChanged = Date.now();
         void refresh(true);
       }, Math.max(0, lastChanged + 1500 - Date.now()));
-    });
-    events.addEventListener("sync", () => void refresh());
+    };
+    // El canal de avisos ocupa una conexión, y por HTTP/1.1 el navegador solo abre seis con cada servidor, entre todas las
+    // pestañas: se cierra al salir de la página o dejarla en segundo plano (si no, la app se queda sin conexiones y no
+    // carga) y se vuelve a abrir al volver. Si se corta, el navegador reconecta solo.
+    let events: EventSource | undefined;
+    const listen = () => {
+      if (events) return;
+      events = new EventSource("/api/events");
+      events.addEventListener("changed", onChanged);
+      events.addEventListener("sync", () => void refresh());
+    };
+    const mute = () => {
+      events?.close();
+      events = undefined;
+    };
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return mute();
+      listen();
+      // Lo que haya cambiado mientras no se escuchaba.
+      void refresh(true);
+      void syncNow();
+    };
+    const onShow = (e: PageTransitionEvent) => e.persisted && onVisible();
+    if (document.visibilityState === "visible") listen();
+    document.addEventListener("visibilitychange", onVisible);
+    addEventListener("pagehide", mute);
+    addEventListener("pageshow", onShow);
     return () => {
       stopped = true;
       clearTimeout(timer);
       clearTimeout(changedTimer);
-      events.close();
+      mute();
       document.removeEventListener("visibilitychange", onVisible);
+      removeEventListener("pagehide", mute);
+      removeEventListener("pageshow", onShow);
     };
   }, [refresh, syncNow]);
 
