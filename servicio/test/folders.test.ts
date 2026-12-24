@@ -17,11 +17,12 @@ const folder = (path: string, specialUse?: string, ...flags: string[]) => ({ pat
 
 // Un servidor IMAP de mentira que apunta lo que se le pide.
 const imap = vi.hoisted(() => ({ list: [] as unknown[], calls: [] as unknown[][], createError: null as Error | null }));
-vi.mock("../src/imap.js", async (orig) => ({
-  ...(await orig<typeof import("../src/imap.js")>()),
-  withImap: async (_a: unknown, _s: unknown, fn: (c: unknown) => Promise<unknown>) =>
+vi.mock("../src/imap.js", async (orig) => {
+  const run = async (_a: unknown, _s: unknown, fn: (c: unknown) => Promise<unknown>) =>
     fn({
-      mailbox: { uidValidity: 7n },
+      mailbox: { uidValidity: 7n, exists: 3 },
+      status: async () => ({ messages: 0 }),
+      mailboxDelete: async (path: string) => (imap.calls.push(["delete", path]), { path }),
       list: async () => imap.list,
       getMailboxLock: async () => ({ release: () => undefined }),
       messageMove: async (uids: string, to: string) => {
@@ -35,8 +36,9 @@ vi.mock("../src/imap.js", async (orig) => ({
         imap.calls.push(["create", path]);
         return { path, created: true };
       },
-    }),
-}));
+    });
+  return { ...(await orig<typeof import("../src/imap.js")>()), withImap: run, withConnection: run };
+});
 
 const ALL = "[Gmail]/Todos";
 const msg = (over: Partial<StoredMessage>): StoredMessage => ({
@@ -164,6 +166,40 @@ describe("crear carpetas", () => {
     const r = await call("/api/folders", { account: "estudio", name: "x" });
     expect(r.status).toBe(502);
     expect(r.data.error).toContain("Cuota superada");
+  });
+});
+
+describe("borrar carpetas", () => {
+  const del = async (body: object) => {
+    const res = await fetch(`${base}/api/folders`, { method: "DELETE", headers: { Authorization: "Bearer t", "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    return { status: res.status, data: (await res.json()) as Record<string, any> };
+  };
+
+  it("lleva sus correos a la papelera y la quita de la copia", async () => {
+    imap.list = [folder("INBOX", "\\Inbox"), folder("Papelera", "\\Trash"), folder("Clientes")];
+    ctx.store.insert([msg({ folder: "Clientes", uid: 4 })]);
+    expect(await del({ account: "estudio", path: "Clientes" })).toEqual({ status: 200, data: { ok: true, moved: 3 } });
+    expect(imap.calls).toEqual([["move", "1:*", "Papelera"], ["delete", "Clientes"]]);
+    expect(ctx.store.folder("estudio", "Clientes")).toBeNull();
+    expect(ctx.store.uids("estudio", "Clientes")).toEqual([]);
+  });
+
+  it("en Gmail solo borra la etiqueta: los correos se quedan", async () => {
+    imap.list = [folder("INBOX", "\\Inbox"), folder(ALL, "\\All"), folder("Obras")];
+    ctx.store.addLabel("gmail", "Obras");
+    const m = msg({ account: "gmail", folder: ALL, uid: 10, labels: ["Obras", "\\Inbox"] });
+    ctx.store.insert([m]);
+    expect((await del({ account: "gmail", path: "Obras" })).status).toBe(200);
+    expect(imap.calls).toEqual([["delete", "Obras"]]);
+    expect(ctx.store.get(decodeId(idOf(m)))!.labels).toEqual(["\\Inbox"]);
+    expect(ctx.store.labels("gmail")).toEqual([]);
+  });
+
+  it("no borra las del sistema ni las que tienen otras dentro", async () => {
+    imap.list = [folder("INBOX", "\\Inbox"), folder("Papelera", "\\Trash"), folder("Enviados", "\\Sent"), folder("Archivo", "\\Archive"), folder("Calendario"), folder("Clientes"), folder("Clientes/Norte")];
+    for (const path of ["INBOX", "Papelera", "Enviados", "Archivo", "Calendario", "Clientes"]) expect((await del({ account: "estudio", path })).status).toBe(400);
+    expect((await del({ account: "estudio", path: "Nada" })).status).toBe(404);
+    expect(imap.calls).toEqual([]);
   });
 });
 

@@ -65,7 +65,8 @@
 - **Búsqueda instantánea** sobre la copia local, con `de:`, `para:`, `asunto:` y `tiene:adjuntos`.
 - **Al momento**: el servidor vigila cada bandeja de entrada y la lista se refresca sola, sin recargar.
 - **Imágenes de fuera bloqueadas** hasta que las pides: una vez, siempre para ese remitente o para todo su dominio.
-- **Carpetas**: mueve conversaciones entre ellas, crea las que te falten y mira de un vistazo cuántos correos hay sin leer, o en total, en cada una.
+- **Carpetas**: mueve conversaciones entre ellas, crea las que te falten, borra las que te sobren y mira de un vistazo cuántos correos hay sin leer, o en total, en cada una.
+- **Todo el historial a mano**: Carta guarda los últimos 90 días y, al final de cada lista, trae más antiguos del servidor cuando se los pides.
 - **Correo no deseado** con memoria: al marcar un correo, los siguientes de ese remitente van a su sitio.
 - **Deshacer** al archivar, eliminar, mover o marcar como no deseado. También se puede imprimir, y ver o descargar el `.eml`.
 
@@ -130,7 +131,7 @@ flowchart LR
   S -- "tareas" --> T["twb"]
 ```
 
-- **La PWA lee de una copia local** de los últimos 90 días. Los adjuntos se piden al servidor de correo al abrirlos.
+- **La PWA lee de una copia local** de los últimos 90 días, más los antiguos que cargues. Los adjuntos se piden al servidor de correo al abrirlos.
 - **La copia se actualiza** cada 5 minutos, y al momento cuando IMAP IDLE avisa de un cambio en la bandeja de entrada.
 - **El servidor de correo manda**: leer, mover o borrar se aplica allí, así que Outlook y el móvil ven lo mismo. La copia se puede borrar y se vuelve a bajar sola.
 

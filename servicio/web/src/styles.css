@@ -710,6 +710,59 @@ label,
   color: var(--ink-2);
 }
 
+/* Borrar una carpeta o etiqueta: al pasar el ratón ocupa el sitio del número; en pantallas táctiles, en la que está abierta. */
+.nav-item {
+  position: relative;
+}
+
+.nav-delete {
+  position: absolute;
+  top: 50%;
+  right: 0.3rem;
+  width: 1.75rem;
+  height: 1.75rem;
+  transform: translateY(-50%);
+  opacity: 0;
+}
+
+.nav-item:focus-within:has(:focus-visible) .nav-delete {
+  opacity: 1;
+}
+
+.nav-item:has(:focus-visible) .count {
+  visibility: hidden;
+}
+
+@media (hover: hover) {
+  .nav-item:hover .nav-delete {
+    opacity: 1;
+  }
+
+  .nav-item:hover .count {
+    visibility: hidden;
+  }
+}
+
+@media (hover: none) {
+  .nav-delete {
+    display: none;
+  }
+
+  .nav-link.active + .nav-delete {
+    display: grid;
+    opacity: 1;
+  }
+
+  .nav-item .nav-link.active {
+    padding-right: 2.4rem;
+  }
+}
+
+.primary.danger-fill {
+  background: var(--danger);
+  color: var(--panel);
+}
+
 .nav-new {
   width: 100%;
   border: 0;

@@ -108,7 +108,7 @@ function stored(ctx: PwaContext, id: string): { ref: MessageRef; msg: StoredMess
     throw new HttpError(404, (err as Error).message);
   }
   const msg = ctx.store.get(ref);
-  if (!msg) throw new HttpError(404, "Ese correo no está en la copia local (más de 90 días, o se borró o movió)");
+  if (!msg) throw new HttpError(404, "Ese correo no está en la copia local (es antiguo, o se borró o movió)");
   return { ref, msg };
 }
 

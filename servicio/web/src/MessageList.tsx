@@ -17,6 +17,9 @@ interface Props {
   hasMore: boolean;
   error: string | null;
   loadMore: () => Promise<void>;
+  /** Puede haber más antiguos en el servidor, y cómo traerlos. */
+  older: boolean;
+  onLoadOlder: () => Promise<void>;
   patch: (id: string, change: Partial<ConversationSummary>) => void;
   reload: () => void;
   filters: Filters;
@@ -229,6 +232,28 @@ export function MessageList(p: Props) {
     }
   }, [activeId]);
 
+  // Lo que ya está en la copia se va cargando solo al llegar al final; el botón queda por si falla.
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const loadingMore = useRef(false);
+  const loadMore = async () => {
+    if (loadingMore.current) return;
+    loadingMore.current = true;
+    setMore(true);
+    await p.loadMore().catch(() => undefined);
+    loadingMore.current = false;
+    setMore(false);
+  };
+  const loadMoreRef = useRef(loadMore);
+  loadMoreRef.current = loadMore;
+  useEffect(() => {
+    const button = moreRef.current;
+    if (!button || !p.hasMore) return;
+    const observer = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && void loadMoreRef.current());
+    observer.observe(button);
+    return () => observer.disconnect();
+  }, [p.hasMore, p.items.length]);
+  const [asking, setAsking] = useState(false);
+
   const groups = useMemo(() => {
     const out: { name: string; items: ConversationSummary[] }[] = [];
     for (const c of p.items) {
@@ -311,7 +336,7 @@ export function MessageList(p: Props) {
 
       {p.error && <p className="list-note error">{p.error}</p>}
       {!p.loading && !p.error && p.items.length === 0 && (
-        <p className="list-note">{route.q ? `Nada coincide con «${route.q}» en los últimos 90 días.` : nFilters ? "Ningún correo pasa los filtros." : "No hay correos aquí en los últimos 90 días."}</p>
+        <p className="list-note">{route.q ? `Nada coincide con «${route.q}» en los correos que hay en Carta.` : nFilters ? "Ningún correo pasa los filtros." : p.older ? "No hay correos recientes aquí." : "No hay correos aquí."}</p>
       )}
 
       {groups.map((g, gi) => {
@@ -365,15 +390,20 @@ export function MessageList(p: Props) {
       })}
 
       {p.hasMore && (
+        <button ref={moreRef} className="load-more" disabled={more} onClick={() => void loadMore()}>
+          {more ? "Cargando…" : "Más antiguos"}
+        </button>
+      )}
+      {!p.hasMore && p.older && !p.error && (!p.loading || p.items.length > 0) && (
         <button
           className="load-more"
-          disabled={more}
+          disabled={asking}
           onClick={async () => {
-            setMore(true);
-            await p.loadMore().finally(() => setMore(false));
+            setAsking(true);
+            await p.onLoadOlder().finally(() => setAsking(false));
           }}
         >
-          {more ? "Cargando…" : "Más antiguos"}
+          {asking ? "Trayendo correos del servidor…" : "Cargar más correos del servidor"}
         </button>
       )}
       <button className="compose-fab" onClick={p.onCompose} aria-label="Correo nuevo" title="Correo nuevo">

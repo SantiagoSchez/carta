@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, messagesQuery, type ConversationSummary } from "./api";
 import type { Route } from "./route";
 
 const PAGE = 60;
+const MAX = 200; // lo más que da el servidor de una vez
 
 export interface Filters {
   unread: boolean;
@@ -40,12 +41,26 @@ function query(route: Route, f: Filters) {
   };
 }
 
+interface Page {
+  messages: ConversationSummary[];
+  older?: boolean;
+}
+
+export interface OlderResult {
+  loaded: number;
+  more: boolean;
+  failed: { account: string; error: string }[];
+}
+
 /** Lista de conversaciones de la ruta. Se recarga al cambiar la ruta o los filtros, y al terminar una vuelta de
  *  sincronización (version). */
 export function useMessageList(route: Route, version: number, filters: Filters) {
   const [items, setItems] = useState<ConversationSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [hasMore, setHasMore] = useState(false);
+  /** Puede haber correos más antiguos en el servidor de correo, fuera de la copia. */
+  const [older, setOlder] = useState(false);
+  const extra = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const [reloads, setReloads] = useState(0);
   const params = query(route, filters);
@@ -55,12 +70,16 @@ export function useMessageList(route: Route, version: number, filters: Filters) 
     let cancelled = false;
     setLoading(true);
     // Al recargar se pide lo mismo que ya se veía, para no perder la página al terminar una sincronización.
-    const size = Math.max(PAGE, Math.ceil(items.length / PAGE) * PAGE);
-    api<{ messages: ConversationSummary[] }>(messagesQuery({ ...params, limit: Math.min(size, 200) }))
-      .then((r) => {
+    const size = Math.max(PAGE, Math.ceil(items.length / PAGE) * PAGE + extra.current);
+    extra.current = 0;
+    const pages = Array.from({ length: Math.ceil(size / MAX) }, (_, i) => ({ offset: i * MAX, limit: Math.min(MAX, size - i * MAX) }));
+    Promise.all(pages.map((page) => api<Page>(messagesQuery({ ...params, ...page }))))
+      .then((rs) => {
         if (cancelled) return;
-        setItems(r.messages);
-        setHasMore(r.messages.length === Math.min(size, 200));
+        const seen = new Set<string>();
+        setItems(rs.flatMap((r) => r.messages).filter((m) => !seen.has(m.id) && seen.add(m.id)));
+        setHasMore(rs.at(-1)!.messages.length === pages.at(-1)!.limit);
+        setOlder(!!rs[0]!.older);
         setError(null);
       })
       .catch((e: Error) => !cancelled && setError(e.message))
@@ -75,10 +94,19 @@ export function useMessageList(route: Route, version: number, filters: Filters) 
   useEffect(() => setItems([]), [key]);
 
   const loadMore = useCallback(async () => {
-    const r = await api<{ messages: ConversationSummary[] }>(messagesQuery({ ...JSON.parse(key), limit: PAGE, offset: items.length }));
+    const r = await api<Page>(messagesQuery({ ...JSON.parse(key), limit: PAGE, offset: items.length }));
     setItems((prev) => [...prev, ...r.messages.filter((m) => !prev.some((p) => p.id === m.id))]);
     setHasMore(r.messages.length === PAGE);
   }, [items.length, key]);
+
+  /** Trae del servidor de correo la siguiente tanda de antiguos de esta bandeja, carpeta o etiqueta. */
+  const { view, account, folder, label } = route;
+  const loadOlder = useCallback(async () => {
+    const r = await api<OlderResult>("/api/older", { method: "POST", body: { view, account, folder, label } });
+    extra.current = PAGE;
+    setReloads((n) => n + 1);
+    return r;
+  }, [view, account, folder, label]);
 
   const patch = useCallback((id: string, change: Partial<ConversationSummary>) => {
     setItems((prev) =>
@@ -108,5 +136,5 @@ export function useMessageList(route: Route, version: number, filters: Filters) 
   );
   const reload = useCallback(() => setReloads((n) => n + 1), []);
 
-  return { items, loading, hasMore, error, loadMore, patch, remove, restore, reload };
+  return { items, loading, hasMore, older, error, loadMore, loadOlder, patch, remove, restore, reload };
 }

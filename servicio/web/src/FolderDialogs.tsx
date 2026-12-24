@@ -1,4 +1,4 @@
-// Mover una conversación a otra carpeta de su cuenta y crear carpetas. En Gmail, las carpetas son etiquetas.
+// Mover una conversación a otra carpeta de su cuenta, y crear y borrar carpetas. En Gmail, las carpetas son etiquetas.
 
 import { useEffect, useRef, useState } from "react";
 import { api, type MailboxAccount } from "./api";
@@ -118,6 +118,55 @@ export function MoveDialog({ account, current, onClose, onPick, onCreated }: Mov
           </button>
         </div>
       </div>
+    </dialog>
+  );
+}
+
+export function DeleteFolderDialog({ account, path, onClose, onDeleted }: { account: MailboxAccount; path: string; onClose: () => void; onDeleted: (moved: number) => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    ref.current?.showModal();
+  }, []);
+
+  return (
+    <dialog ref={ref} className="twb-dialog" onClose={onClose} aria-labelledby="delete-folder-title" onClick={(e) => e.target === ref.current && ref.current.close()}>
+      <form
+        className="stack small"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (busy) return;
+          setBusy(true);
+          setError(null);
+          try {
+            onDeleted((await api<{ moved: number }>("/api/folders", { method: "DELETE", body: { account: account.id, path } })).moved);
+          } catch (err) {
+            setError((err as Error).message);
+            setBusy(false);
+          }
+        }}
+      >
+        <div className="twb-head">
+          <h2 id="delete-folder-title">{account.gmail ? `¿Borrar la etiqueta «${path}»?` : `¿Borrar la carpeta «${path}»?`}</h2>
+          <p className="muted twb-subject">{accountLabel(account)}</p>
+        </div>
+        <p>{account.gmail ? "Los correos que la llevan no se borran: solo se quedan sin ella." : "Todos sus correos, también los antiguos que no ves en Carta, irán a Elementos eliminados."} No se puede deshacer desde Carta.</p>
+        {error && (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="row twb-actions">
+          <span className="spacer" />
+          <button type="button" className="ghost" autoFocus onClick={() => ref.current?.close()}>
+            Cancelar
+          </button>
+          <button className="primary danger-fill" disabled={busy}>
+            {busy ? "Borrando…" : "Borrar"}
+          </button>
+        </div>
+      </form>
     </dialog>
   );
 }

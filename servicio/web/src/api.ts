@@ -104,7 +104,7 @@ export interface MailboxAccount {
   unread: Partial<Record<View, number>>;
   unreadFolders: Record<string, number>;
   unreadLabels: Record<string, number>;
-  /** Cuántos correos hay en la copia (los últimos 90 días), leídos o no, por vista, carpeta y etiqueta. */
+  /** Cuántos correos hay en la copia (los últimos 90 días y los antiguos que se han pedido), leídos o no, por vista, carpeta y etiqueta. */
   totals: Partial<Record<View, number>>;
   totalFolders: Record<string, number>;
   totalLabels: Record<string, number>;

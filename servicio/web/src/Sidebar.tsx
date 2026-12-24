@@ -15,6 +15,7 @@ interface Props {
   onClose: () => void;
   onCompose: () => void;
   onNewFolder: (account: string) => void;
+  onDeleteFolder: (account: string, path: string) => void;
 }
 
 const COLLAPSED_KEY = "correo.plegados";
@@ -46,9 +47,9 @@ function CountBadge({ unread, total }: Count) {
   return null;
 }
 
-function NavItem({ to, go, active, icon, label, count, indent = 0 }: { to: Route; go: (r: Route) => void; active: boolean; icon: IconName; label: string; count?: Count; indent?: number }) {
+function NavItem({ to, go, active, icon, label, count, indent = 0, onDelete, deleteLabel }: { to: Route; go: (r: Route) => void; active: boolean; icon: IconName; label: string; count?: Count; indent?: number; onDelete?: () => void; deleteLabel?: string }) {
   return (
-    <li>
+    <li className={onDelete ? "nav-item deletable" : undefined}>
       <a
         href={href(to)}
         className={`nav-link ${active ? "active" : ""}`}
@@ -64,6 +65,11 @@ function NavItem({ to, go, active, icon, label, count, indent = 0 }: { to: Route
         <span className="nav-label">{label}</span>
         {count && <CountBadge {...count} />}
       </a>
+      {onDelete && (
+        <button className="icon-button small nav-delete" onClick={onDelete} aria-label={`${deleteLabel} «${label}»`} title={deleteLabel}>
+          <Icon name="trash" size={16} />
+        </button>
+      )}
     </li>
   );
 }
@@ -79,7 +85,7 @@ function countIn(accounts: MailboxAccount[], view: View): Count | undefined {
   return view === "inbox" ? { unread } : { unread, total: accounts.reduce((n, a) => n + (a.totals.drafts ?? 0), 0) };
 }
 
-export function Sidebar({ data, version, route, go, onSync, onClose, onCompose, onNewFolder }: Props) {
+export function Sidebar({ data, version, route, go, onSync, onClose, onCompose, onNewFolder, onDeleteFolder }: Props) {
   const accounts = data?.accounts ?? [];
   const sync = data?.sync ?? {};
   const [collapsed, toggle] = useCollapsed();
@@ -185,10 +191,12 @@ export function Sidebar({ data, version, route, go, onSync, onClose, onCompose, 
                       label={folderName(f.path, f.specialUse)}
                       count={f.specialUse ? undefined : { unread: a.unreadFolders[f.path] ?? 0, total: a.totalFolders[f.path] ?? 0 }}
                       indent={f.path.split("/").length - 1}
+                      onDelete={f.specialUse ? undefined : () => onDeleteFolder(a.id, f.path)}
+                      deleteLabel="Borrar la carpeta"
                     />
                   ))}
                   {a.labels.map((l) => (
-                    <NavItem key={l} to={{ page: "mail", account: a.id, label: l }} go={go} active={plain && route.account === a.id && route.label === l} icon="tag" label={l} count={{ unread: a.unreadLabels[l] ?? 0, total: a.totalLabels[l] ?? 0 }} />
+                    <NavItem key={l} to={{ page: "mail", account: a.id, label: l }} go={go} active={plain && route.account === a.id && route.label === l} icon="tag" label={l} count={{ unread: a.unreadLabels[l] ?? 0, total: a.totalLabels[l] ?? 0 }} onDelete={() => onDeleteFolder(a.id, l)} deleteLabel="Borrar la etiqueta" />
                   ))}
                   <li>
                     <button className="nav-link nav-new" onClick={() => onNewFolder(a.id)}>

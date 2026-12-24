@@ -6,9 +6,11 @@ De la versión más reciente a la más antigua. Las versiones siguen [SemVer](ht
 
 ### Añadido
 
-- Los borradores, las carpetas y las etiquetas llevan un número: los correos sin leer, en negrita, o, si no queda ninguno, cuántos hay. Las bandejas de entrada, solo los que están sin leer. Cuentan los de los últimos 90 días, los que se ven al abrirlas.
+- Los borradores, las carpetas y las etiquetas llevan un número: los correos sin leer, en negrita, o, si no queda ninguno, cuántos hay. Las bandejas de entrada, solo los que están sin leer. Cuentan los que hay en Carta: los de los últimos 90 días y los más antiguos que hayas cargado.
 - Mover una conversación a otra carpeta de su cuenta, desde el lector, la lista o con la tecla V, y deshacerlo. En Gmail le pone la etiqueta y la quita de la bandeja de entrada.
 - Crear carpetas (en Gmail, etiquetas) desde la barra lateral o al mover un correo. Las etiquetas de Gmail sin correos recientes también salen.
+- Borrar carpetas y etiquetas desde la barra lateral. En Gmail los correos solo pierden la etiqueta; en las demás cuentas van a Elementos eliminados.
+- Cargar correos de hace más de 90 días: al final de cada bandeja, carpeta o etiqueta, un botón trae la siguiente tanda del servidor, y se queda en Carta. Lo que ya está en Carta se va cargando solo al bajar por la lista.
 - Atajos de teclado como los de Gmail para escribir, responder, reenviar, eliminar, archivar, mover y enviar. Se cambian en Ajustes › Atajos. También funcionan después de pulsar dentro de un correo.
 - Los adjuntos se pueden abrir mientras se escribe: los PDF, las imágenes y los textos, en otra pestaña; los demás se descargan.
 - Las reacciones con emojis que llegan por correo desde Gmail y Outlook salen bajo el correo al que responden, con quién las puso, y no como correos sueltos del hilo. Al pulsarlas se ve el correo original. Las que se ponen entre buzones de Microsoft 365 no se ven: no llegan por IMAP.

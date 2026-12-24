@@ -244,6 +244,21 @@ CREATE TABLE IF NOT EXISTS labels (
   name TEXT NOT NULL,
   PRIMARY KEY (account, name)
 );
+-- Desde cuándo se han pedido correos más antiguos que la ventana (ver older.ts); since = 0, todos.
+CREATE TABLE IF NOT EXISTS older (
+  account TEXT NOT NULL,
+  folder TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  since INTEGER NOT NULL,
+  PRIMARY KEY (account, folder, scope)
+);
+-- Correos antiguos que se han movido o archivado desde aquí: siguen en la copia aunque su sitio nuevo no se haya pedido.
+CREATE TABLE IF NOT EXISTS kept (
+  account TEXT NOT NULL,
+  folder TEXT NOT NULL,
+  uid INTEGER NOT NULL,
+  PRIMARY KEY (account, folder, uid)
+);
 CREATE TABLE IF NOT EXISTS pins (
   account TEXT NOT NULL,
   message_id TEXT NOT NULL,
@@ -406,7 +421,10 @@ export class Store {
     this.db.transaction(() => {
       this.db.prepare("DELETE FROM messages_fts WHERE rowid IN (SELECT rowid FROM messages WHERE account = ? AND folder = ?)").run(account, path);
       this.db.prepare("DELETE FROM messages WHERE account = ? AND folder = ?").run(account, path);
-      if (!keepFolderRow) this.db.prepare("DELETE FROM folders WHERE account = ? AND path = ?").run(account, path);
+      this.db.prepare("DELETE FROM kept WHERE account = ? AND folder = ?").run(account, path);
+      if (keepFolderRow) return;
+      this.db.prepare("DELETE FROM folders WHERE account = ? AND path = ?").run(account, path);
+      this.db.prepare("DELETE FROM older WHERE account = ? AND folder = ?").run(account, path);
     })();
     this.changed();
   }
@@ -420,10 +438,40 @@ export class Store {
         this.db.prepare("DELETE FROM messages_fts WHERE rowid IN (SELECT rowid FROM messages WHERE account = ?)").run(account);
         this.db.prepare("DELETE FROM messages WHERE account = ?").run(account);
         this.db.prepare("DELETE FROM folders WHERE account = ?").run(account);
-        this.db.prepare("DELETE FROM labels WHERE account = ?").run(account);
+        for (const table of ["labels", "older", "kept"]) this.db.prepare(`DELETE FROM ${table} WHERE account = ?`).run(account);
       })();
       this.changed();
     }
+  }
+
+  // Correos más antiguos que la ventana
+
+  /** Desde cuándo está pedido ese alcance (0, entero), o null si no se ha pedido nada. */
+  olderSince(account: string, folder: string, scope: string): number | null {
+    const r = this.db.prepare("SELECT since FROM older WHERE account = ? AND folder = ? AND scope = ?").get(account, folder, scope) as { since: number } | undefined;
+    return r?.since ?? null;
+  }
+
+  setOlder(account: string, folder: string, scope: string, since: number): void {
+    this.db.prepare("INSERT OR REPLACE INTO older (account, folder, scope, since) VALUES (?, ?, ?, ?)").run(account, folder, scope, since);
+  }
+
+  olderScopes(account: string, folder: string): { scope: string; since: number }[] {
+    return this.db.prepare("SELECT scope, since FROM older WHERE account = ? AND folder = ?").all(account, folder) as { scope: string; since: number }[];
+  }
+
+  kept(account: string, folder: string): number[] {
+    return (this.db.prepare("SELECT uid FROM kept WHERE account = ? AND folder = ?").all(account, folder) as { uid: number }[]).map((r) => r.uid);
+  }
+
+  keep(account: string, folder: string, uids: number[]): void {
+    const ins = this.db.prepare("INSERT OR IGNORE INTO kept (account, folder, uid) VALUES (?, ?, ?)");
+    this.db.transaction(() => uids.forEach((uid) => ins.run(account, folder, uid)))();
+  }
+
+  unkeep(account: string, folder: string, uids: number[]): void {
+    const del = this.db.prepare("DELETE FROM kept WHERE account = ? AND folder = ? AND uid = ?");
+    this.db.transaction(() => uids.forEach((uid) => del.run(account, folder, uid)))();
   }
 
   // Fijados (los guarda el servicio en /data; aquí, una copia para poder ordenar con ellos)
@@ -487,6 +535,11 @@ export class Store {
       }
     })();
     if (messages.length) this.changed();
+  }
+
+  /** Los que aún no están: la sincronización y la carga de antiguos pueden bajar el mismo correo a la vez. */
+  insertMissing(messages: StoredMessage[]): void {
+    this.insert(messages.filter((m) => !this.get(m)));
   }
 
   private threadFor(m: StoredMessage): string {
@@ -828,7 +881,25 @@ export class Store {
     this.db.transaction(() => {
       this.db.prepare("DELETE FROM labels WHERE account = ?").run(account);
       for (const name of names) this.addLabel(account, name);
+      this.db
+        .prepare("DELETE FROM older WHERE account = @account AND scope <> '' AND substr(scope, 1, 1) <> '\\' AND scope NOT IN (SELECT name FROM labels WHERE account = @account)")
+        .run({ account });
     })();
+  }
+
+  /** Borra una etiqueta de Gmail: los correos se quedan sin ella. */
+  removeLabel(account: string, name: string): void {
+    this.db.transaction(() => {
+      this.db.prepare("DELETE FROM labels WHERE account = ? AND name = ?").run(account, name);
+      this.db.prepare("DELETE FROM older WHERE account = ? AND scope = ?").run(account, name);
+      this.db
+        .prepare(
+          `UPDATE messages SET labels = (SELECT json_group_array(value) FROM json_each(messages.labels) WHERE value <> @name)
+           WHERE account = @account AND EXISTS (SELECT 1 FROM json_each(messages.labels) WHERE value = @name)`,
+        )
+        .run({ account, name });
+    })();
+    this.changed();
   }
 
   addLabel(account: string, name: string): void {

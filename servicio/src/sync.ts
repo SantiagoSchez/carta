@@ -4,13 +4,14 @@
 //
 // Por carpeta: los UID de la ventana en el servidor frente a los locales. Lo nuevo se baja (del más reciente al
 // más antiguo, para que la bandeja se pueda usar cuanto antes); lo que ya no está (borrado, movido o fuera de la
-// ventana) se borra; de lo demás se refrescan las marcas (leído, destacado…) y, en Gmail, las etiquetas.
+// ventana, salvo los antiguos que se han pedido: ver older.ts) se borra; de lo demás se refrescan las marcas (leído, destacado…) y, en Gmail, las etiquetas.
 
 import { convert } from "html-to-text";
 import type { FetchMessageObject, ImapFlow, ListResponse, MessageAddressObject, MessageStructureObject } from "imapflow";
 import { simpleParser } from "mailparser";
 import type { Account, Settings } from "./config.js";
 import { NON_MAIL, specialUseOf, withConnection } from "./imap.js";
+import { scopeSearch } from "./older.js";
 import type { Prefs } from "./prefs.js";
 import { GMAIL_REACTION, gmailReaction, outlookReaction, reactionText, type Reaction } from "./reactions.js";
 import type { SecretStore } from "./secrets.js";
@@ -19,6 +20,8 @@ import type { Address, FlagState, PartRef, PgpKind, Store, StoredMessage } from 
 export { NON_MAIL, specialUseOf };
 
 export const WINDOW_DAYS = 90;
+/** De aquí para atrás, un correo solo está en la copia si se ha pedido (ver older.ts). */
+export const windowStart = () => Date.now() - WINDOW_DAYS * 86_400_000;
 const INTERVAL = 5 * 60_000;
 const BATCH = 20;
 const SMALL = 1.5 * 1024 * 1024; // hasta aquí se baja el correo entero; los mayores, solo sus partes de texto
@@ -343,11 +346,22 @@ export class Syncer {
       // La carpeta se registra antes de bajar nada, para que sus correos salgan en las vistas mientras llegan.
       store.setFolder({ account: account.id, path: folder.path, specialUse, uidValidity, lastSync: known?.lastSync ?? null });
 
-      const since = new Date(Date.now() - WINDOW_DAYS * 86_400_000);
+      // Lo que hay aquí se mira antes que lo del servidor: lo que entre entretanto (antiguos que se están pidiendo) no se toca.
+      const local = new Set(store.uids(account.id, folder.path));
+      const since = new Date(windowStart());
       // En Borradores se sincronizan todos: en Exchange algunos borradores tienen fecha interna rara o más de 90 días.
       const criteria = inDraftsFolder ? { all: true } : { since };
-      const onServer = new Set((await client.search(criteria, { uid: true })) || []);
-      const local = new Set(store.uids(account.id, folder.path));
+      const inWindow = new Set((await client.search(criteria, { uid: true })) || []);
+      const onServer = new Set(inWindow);
+      for (const s of store.olderScopes(account.id, folder.path)) {
+        for (const uid of (await client.search(scopeSearch(s.scope, s.since), { uid: true })) || []) onServer.add(uid);
+      }
+      const kept = store.kept(account.id, folder.path);
+      if (kept.length) {
+        const alive = new Set((await client.search({ uid: uidRange(kept) }, { uid: true })) || []);
+        store.unkeep(account.id, folder.path, kept.filter((u) => !alive.has(u)));
+        for (const uid of alive) onServer.add(uid);
+      }
 
       const gone = [...local].filter((u) => !onServer.has(u));
       if (gone.length) store.delete(account.id, folder.path, gone);
@@ -370,9 +384,11 @@ export class Syncer {
       for (let i = 0; i < fresh.length; i += BATCH) {
         const batch = fresh.slice(i, i + BATCH);
         const downloaded = await downloadMessages(client, account, folder.path, uidValidity, batch, inDraftsFolder);
-        store.insert(downloaded);
+        store.insertMissing(downloaded);
         if (prefs) {
           for (const m of downloaded) {
+            // Las reglas son para lo que llega, no para los antiguos que se han pedido.
+            if (!inWindow.has(m.uid)) continue;
             const fromAddr = m.from?.address.toLowerCase();
             if (!fromAddr || fromAddr === ownAddr || m.draft) continue;
             const verdict = prefs.spamVerdict(fromAddr);

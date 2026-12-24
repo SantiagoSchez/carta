@@ -49,6 +49,37 @@ export async function createFolder(account: Account, secrets: SecretStore, rawNa
   });
 }
 
+/**
+ * Borra una carpeta creada por el usuario. En Gmail es una etiqueta: los correos se quedan, sin ella. En las demás, sus
+ * correos van antes a la papelera de la cuenta.
+ */
+export async function deleteFolder(account: Account, secrets: SecretStore, path: string): Promise<{ moved: number }> {
+  const trash = await withImap(account, secrets, async (client) => {
+    const list = await client.list();
+    const f = list.find((x) => x.path === path);
+    const what = account.gmail ? "etiqueta" : "carpeta";
+    if (!f) throw new HttpError(404, `No existe la ${what} «${path}»`);
+    if (specialUseOf(f, account) !== null || !isDestination(f, account) || /^\[(gmail|google mail)\]/i.test(path)) throw new HttpError(400, `«${path}» no se puede borrar`);
+    if (list.some((x) => x.path.startsWith(`${path}${f.delimiter || "/"}`))) throw new HttpError(400, `«${path}» tiene otras ${what}s dentro: bórralas antes`);
+    if (!account.gmail) {
+      const dest = list.find((x) => x.specialUse === "\\Trash") ?? list.find((x) => specialUseOf(x, account) === "\\Trash");
+      if (!dest) throw new HttpError(409, "Esta cuenta no tiene papelera a la que llevar sus correos");
+      return dest.path;
+    }
+    try {
+      await client.mailboxDelete(path);
+    } catch (err) {
+      const e = err as { responseText?: string; message?: string };
+      throw new HttpError(502, `Gmail no ha borrado la etiqueta: ${e.responseText ?? e.message}`);
+    }
+    return null;
+  });
+  if (trash === null) return { moved: 0 };
+  const r = await mergeFolder(account, secrets, path, trash);
+  if (!r.deleted) throw new HttpError(409, `No se ha borrado «${path}»: le han quedado ${r.left} correos`);
+  return { moved: r.moved };
+}
+
 export interface MergeResult {
   from: string;
   into: string | null;
@@ -100,8 +131,8 @@ export async function mergeFolder(account: Account, secrets: SecretStore, from: 
       await client.mailboxDelete(src.path);
     } catch (err) {
       // Lo que dice el servidor (un Exchange no deja borrar sus carpetas propias, aunque estén vacías).
-      const said = (err as { responseText?: string }).responseText;
-      throw new HttpError(502, `El servidor no deja borrar «${src.path}»${said ? `: ${said}` : ""}`);
+      const e = err as { responseText?: string; message?: string };
+      throw new HttpError(502, `El servidor no ha borrado «${src.path}»: ${e.responseText ?? e.message}`);
     }
     return { from: src.path, into: target, moved, left: 0, deleted: true };
   });

@@ -6,9 +6,9 @@ import { Composer, type ComposeSnapshot, type Outgoing } from "./Composer";
 import { undoSeconds } from "./sending";
 import type { Theme } from "./theme";
 import { MessageList } from "./MessageList";
-import { MoveDialog, NewFolderDialog } from "./FolderDialogs";
+import { DeleteFolderDialog, MoveDialog, NewFolderDialog } from "./FolderDialogs";
 import { loadShortcuts, shortcutFor } from "./shortcuts";
-import { isSpecial, title } from "./names";
+import { accountLabel, isSpecial, title } from "./names";
 import type { SwipeAction } from "./swipe";
 import { Reader } from "./Reader";
 import { useRoute } from "./route";
@@ -294,6 +294,7 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
   // «Mover a…»: la conversación que se mueve, mientras se elige la carpeta. Y la cuenta en la que se crea una carpeta.
   const [moving, setMoving] = useState<{ id: string; account: string; folder: string } | null>(null);
   const [newFolderIn, setNewFolderIn] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<{ account: string; path: string } | null>(null);
 
   /** A la papelera, al archivo, a correo no deseado, a otra carpeta o de vuelta a la bandeja: se quita de la lista enseguida y, si estaba abierta, se pasa a la siguiente (en escritorio). */
   const removeTo = useCallback(
@@ -447,12 +448,26 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
 
   const movingAccount = accounts.find((a) => a.id === moving?.account);
   const newFolderAccount = accounts.find((a) => a.id === newFolderIn);
+  const deletingAccount = accounts.find((a) => a.id === deleting?.account);
+
+  async function loadOlder() {
+    try {
+      const r = await list.loadOlder();
+      void refresh();
+      const failed = r.failed.map((f) => accountLabel(accounts.find((a) => a.id === f.account) ?? { address: f.account }));
+      if (failed.length) say(`No se han podido traer correos de ${failed.join(", ")}: ${r.failed[0]!.error}`, true);
+      else if (!r.loaded && !r.more) say("No hay más correos en el servidor");
+      else say(r.loaded === 1 ? "1 correo más" : `${r.loaded} correos más`);
+    } catch (e) {
+      say(`No se han podido traer correos: ${(e as Error).message}`, true);
+    }
+  }
 
   return (
     <div className="frame">
       <UpdateBanner {...updates} />
       <div className={`shell ${route.page === "settings" ? "settings-open" : ""} ${route.m || route.c ? "has-message" : ""} ${navOpen ? "nav-open" : ""}`}>
-        <Sidebar data={data} version={updates.info} route={route} go={go} onSync={() => void syncNow()} onClose={() => setNavOpen(false)} onCompose={() => compose("new")} onNewFolder={setNewFolderIn} />
+        <Sidebar data={data} version={updates.info} route={route} go={go} onSync={() => void syncNow()} onClose={() => setNavOpen(false)} onCompose={() => compose("new")} onNewFolder={setNewFolderIn} onDeleteFolder={(account, path) => setDeleting({ account, path })} />
         <div className="scrim" onClick={() => setNavOpen(false)} aria-hidden="true" />
         {route.page === "settings" ? (
           <Settings route={route} go={go} mailboxes={data} onChanged={() => void refresh()} onLogout={onLogout} onMenu={() => setNavOpen(true)} theme={theme} setTheme={setTheme} updates={updates} />
@@ -467,6 +482,7 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
               filters={filters}
               setFilters={setFilters}
               onMenu={() => setNavOpen(true)}
+              onLoadOlder={loadOlder}
               onRemove={removeTo}
               onMove={setMoving}
               unavailable={unavailable}
@@ -508,6 +524,21 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
             onPick={(to) => {
               setMoving(null);
               void removeTo(moving.id, "move", to);
+            }}
+          />
+        )}
+        {deleting && deletingAccount && (
+          <DeleteFolderDialog
+            account={deletingAccount}
+            path={deleting.path}
+            onClose={() => setDeleting(null)}
+            onDeleted={(moved) => {
+              const { account, path } = deleting;
+              setDeleting(null);
+              const cur = routeRef.current;
+              if (cur.account === account && (cur.folder === path || cur.label === path)) go({ page: "mail", view: "inbox", account }, true);
+              void refresh(true);
+              say(deletingAccount.gmail ? `Etiqueta borrada: «${path}»` : `Carpeta borrada: «${path}»${moved ? ` · ${moved === 1 ? "1 correo" : `${moved} correos`} a Elementos eliminados` : ""}`);
             }}
           />
         )}

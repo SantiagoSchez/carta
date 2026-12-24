@@ -609,7 +609,7 @@ function SyncTab({ mailboxes, onChanged }: { mailboxes: Mailboxes | null; onChan
 
   return (
     <div className="stack">
-      <p className="muted">La copia local guarda los correos de los últimos 90 días y se pone al día cada 5 minutos y al abrir la app.</p>
+      <p className="muted">La copia local guarda los correos de los últimos 90 días, más los antiguos que hayas cargado, y se pone al día cada 5 minutos y al abrir la app.</p>
       <table className="sync-table">
         <thead>
           <tr>
