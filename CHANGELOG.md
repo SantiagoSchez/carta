@@ -6,7 +6,7 @@ De la versión más reciente a la más antigua. Las versiones siguen [SemVer](ht
 
 ### Añadido
 
-- Todas las carpetas, vistas y etiquetas llevan un número: los correos sin leer, en negrita, o, si no queda ninguno, cuántos hay. Cuentan los de los últimos 90 días, los que se ven al abrirla.
+- Los borradores, las carpetas y las etiquetas llevan el número de correos que tienen, y el de no leídos queda solo en las bandejas de entrada. Cuentan los de los últimos 90 días, los que se ven al abrirlas.
 - Mover una conversación a otra carpeta de su cuenta, desde el lector, la lista o con la tecla V, y deshacerlo. En Gmail le pone la etiqueta y la quita de la bandeja de entrada.
 - Crear carpetas (en Gmail, etiquetas) desde la barra lateral o al mover un correo. Las etiquetas de Gmail sin correos recientes también salen.
 - Atajos de teclado como los de Gmail para escribir, responder, reenviar, eliminar, archivar, mover y enviar. Se cambian en Ajustes › Atajos. También funcionan después de pulsar dentro de un correo.

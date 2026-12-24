@@ -704,7 +704,7 @@ label,
   color: var(--accent);
 }
 
-/* Todo leído: cuántos hay, sin destacar. */
+/* Cuántos correos hay, sin destacar. */
 .count.total {
   font-weight: 400;
   color: var(--ink-2);

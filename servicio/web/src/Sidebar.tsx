@@ -32,16 +32,17 @@ function useCollapsed(): [Set<string>, (id: string) => void] {
   return [set, toggle];
 }
 
+/** El número de una bandeja de entrada son los no leídos; el de los borradores, las carpetas y las etiquetas, cuántos
+ *  correos hay. El resto de las vistas no lleva. */
 interface Count {
-  unread: number;
-  total: number;
+  kind: "unread" | "total";
+  n: number;
 }
 
-/** Un solo número: los no leídos, en negrita, o, si está todo leído, cuántos hay. */
-function CountBadge({ unread, total }: Count) {
-  if (unread) return <span className="count" title={`${unread} sin leer de ${total}`}>{unread}</span>;
-  if (total) return <span className="count total" title={total === 1 ? "1 correo, leído" : `${total} correos, todos leídos`}>{total}</span>;
-  return null;
+function CountBadge({ kind, n }: Count) {
+  if (!n) return null;
+  if (kind === "unread") return <span className="count" title={`${n} sin leer`}>{n}</span>;
+  return <span className="count total" title={n === 1 ? "1 correo" : `${n} correos`}>{n}</span>;
 }
 
 function NavItem({ to, go, active, icon, label, count, indent = 0 }: { to: Route; go: (r: Route) => void; active: boolean; icon: IconName; label: string; count?: Count; indent?: number }) {
@@ -71,8 +72,10 @@ function accountViews(a: MailboxAccount): View[] {
   return VIEW_ORDER.filter(({ view, special }) => (a.gmail && (view === "inbox" || view === "drafts" || view === "sent")) || a.folders.some((f) => f.specialUse === special)).map((v) => v.view);
 }
 
-function countIn(accounts: MailboxAccount[], view: View): Count {
-  return accounts.reduce((n, a) => ({ unread: n.unread + (a.unread[view] ?? 0), total: n.total + (a.totals[view] ?? 0) }), { unread: 0, total: 0 });
+function countIn(accounts: MailboxAccount[], view: View): Count | undefined {
+  if (view === "inbox") return { kind: "unread", n: accounts.reduce((n, a) => n + (a.unread.inbox ?? 0), 0) };
+  if (view === "drafts") return { kind: "total", n: accounts.reduce((n, a) => n + (a.totals.drafts ?? 0), 0) };
+  return undefined;
 }
 
 export function Sidebar({ data, version, route, go, onSync, onClose, onCompose, onNewFolder }: Props) {
@@ -179,12 +182,12 @@ export function Sidebar({ data, version, route, go, onSync, onClose, onCompose, 
                       active={plain && route.account === a.id && route.folder === f.path}
                       icon={folderIcon(f.path, f.specialUse)}
                       label={folderName(f.path, f.specialUse)}
-                      count={{ unread: a.unreadFolders[f.path] ?? 0, total: a.totalFolders[f.path] ?? 0 }}
+                      count={f.specialUse ? undefined : { kind: "total", n: a.totalFolders[f.path] ?? 0 }}
                       indent={f.path.split("/").length - 1}
                     />
                   ))}
                   {a.labels.map((l) => (
-                    <NavItem key={l} to={{ page: "mail", account: a.id, label: l }} go={go} active={plain && route.account === a.id && route.label === l} icon="tag" label={l} count={{ unread: a.unreadLabels[l] ?? 0, total: a.totalLabels[l] ?? 0 }} />
+                    <NavItem key={l} to={{ page: "mail", account: a.id, label: l }} go={go} active={plain && route.account === a.id && route.label === l} icon="tag" label={l} count={{ kind: "total", n: a.totalLabels[l] ?? 0 }} />
                   ))}
                   <li>
                     <button className="nav-link nav-new" onClick={() => onNewFolder(a.id)}>
