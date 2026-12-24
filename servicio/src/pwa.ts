@@ -17,7 +17,8 @@
 //   POST   /api/messages/:id/move            {to, thread?, label?}  a otra carpeta de su cuenta (en Gmail, a una etiqueta: la pone
 //                                            y quita la bandeja de entrada y, si se da, `label`, desde la que se mueve)
 //   POST   /api/folders                      {account, name, parent?}  crea una carpeta (en Gmail, una etiqueta) → {path}
-//   DELETE /api/folders                      {account, path}  la borra: sus correos van a la papelera (en Gmail, solo pierden la etiqueta)
+//   DELETE /api/folders                      {account, path, toInbox?}  la borra: sus correos van a la papelera (en Gmail, solo pierden la
+//                                            etiqueta; con toInbox, los que no tengan otra vuelven a la bandeja) → {moved}
 //   POST   /api/older                        {view|folder|label, account?}  trae del servidor la siguiente tanda de correos
 //                                            más antiguos que la copia → {loaded, more, failed}
 //   DELETE /api/messages/:id                 borra un borrador (solo borradores)
@@ -565,16 +566,16 @@ async function newFolder(ctx: PwaContext, accountId: string, name: string, paren
   return { ok: true, path };
 }
 
-async function removeFolder(ctx: PwaContext, accountId: string, path: string) {
+async function removeFolder(ctx: PwaContext, accountId: string, path: string, toInbox: boolean) {
   const acc = account(ctx, accountId);
   // Aunque falle: puede haber movido los correos y no haber podido borrar la carpeta.
-  const { moved } = await deleteFolder(acc, ctx.secrets, path).catch((err: unknown) => {
+  const { moved } = await deleteFolder(acc, ctx.secrets, path, toInbox).catch((err: unknown) => {
     ctx.syncer.syncSoon(acc.id, 0);
     throw err;
   });
-  if (acc.gmail) ctx.store.removeLabel(acc.id, path);
+  if (acc.gmail) ctx.store.removeLabel(acc.id, path, toInbox);
   else ctx.store.dropFolder(acc.id, path);
-  console.log(`Carpeta «${path}» borrada en «${acc.id}»${moved ? `: ${moved} correos a la papelera` : ""}`);
+  console.log(`Carpeta «${path}» borrada en «${acc.id}»${moved ? `: ${moved} correos a la ${acc.gmail ? "bandeja de entrada" : "papelera"}` : ""}`);
   ctx.syncer.syncSoon(acc.id, 0);
   return { ok: true, moved };
 }
@@ -853,7 +854,7 @@ export async function handlePwa(ctx: PwaContext, req: IncomingMessage, res: Serv
   }
   if (resource === "folders" && !id && method === "DELETE") {
     const body = await readJson(req, 10_000);
-    return ok(await removeFolder(ctx, field(body, "account"), field(body, "path")));
+    return ok(await removeFolder(ctx, field(body, "account"), field(body, "path"), (body as { toInbox?: unknown }).toInbox === true));
   }
   if (resource === "older" && !id && method === "POST") {
     const body = OlderBody.safeParse(await readJson(req, 10_000));

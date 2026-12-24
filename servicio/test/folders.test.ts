@@ -16,12 +16,15 @@ import { Uploads } from "../src/uploads.js";
 const folder = (path: string, specialUse?: string, ...flags: string[]) => ({ path, specialUse, delimiter: "/", flags: new Set(flags) });
 
 // Un servidor IMAP de mentira que apunta lo que se le pide.
-const imap = vi.hoisted(() => ({ list: [] as unknown[], calls: [] as unknown[][], createError: null as Error | null }));
+const imap = vi.hoisted(() => ({ list: [] as unknown[], calls: [] as unknown[][], createError: null as Error | null, mails: [] as { uid: number; labels: Set<string> }[], addOk: true }));
 vi.mock("../src/imap.js", async (orig) => {
   const run = async (_a: unknown, _s: unknown, fn: (c: unknown) => Promise<unknown>) =>
     fn({
       mailbox: { uidValidity: 7n, exists: 3 },
       status: async () => ({ messages: 0 }),
+      fetch: async function* () {
+        yield* imap.mails;
+      },
       mailboxDelete: async (path: string) => (imap.calls.push(["delete", path]), { path }),
       list: async () => imap.list,
       getMailboxLock: async () => ({ release: () => undefined }),
@@ -29,7 +32,7 @@ vi.mock("../src/imap.js", async (orig) => {
         imap.calls.push(["move", uids, to]);
         return { uidValidity: 8n, uidMap: new Map(uids.split(",").map((u) => [Number(u), Number(u) + 100])) };
       },
-      messageFlagsAdd: async (uids: string, labels: string[]) => (imap.calls.push(["add", uids, labels]), true),
+      messageFlagsAdd: async (uids: string, labels: string[]) => (imap.calls.push(["add", uids, labels]), imap.addOk),
       messageFlagsRemove: async (uids: string, labels: string[]) => (imap.calls.push(["remove", uids, labels]), true),
       mailboxCreate: async (path: string) => {
         if (imap.createError) throw imap.createError;
@@ -193,6 +196,25 @@ describe("borrar carpetas", () => {
     expect(imap.calls).toEqual([["delete", "Obras"]]);
     expect(ctx.store.get(decodeId(idOf(m)))!.labels).toEqual(["\\Inbox"]);
     expect(ctx.store.labels("gmail")).toEqual([]);
+  });
+
+  it("en Gmail, los que no tienen otra etiqueta vuelven a la bandeja; si falla, no se borra", async () => {
+    imap.list = [folder("INBOX", "\\Inbox"), folder(ALL, "\\All"), folder("Obras")];
+    // Abierta la etiqueta, Gmail no la incluye entre las de sus correos.
+    imap.mails = [{ uid: 1, labels: new Set(["\\Important"]) }, { uid: 2, labels: new Set(["Viajes"]) }, { uid: 3, labels: new Set(["\\Inbox"]) }, { uid: 4, labels: new Set(["\\Sent"]) }];
+    const old = Date.now() - 200 * 86_400_000;
+    const loose = msg({ account: "gmail", folder: ALL, uid: 10, date: old, labels: ["Obras", "\\Important"] });
+    const other = msg({ account: "gmail", folder: ALL, uid: 11, labels: ["Obras", "Viajes"] });
+    ctx.store.insert([loose, other]);
+    imap.addOk = false;
+    expect((await del({ account: "gmail", path: "Obras", toInbox: true })).status).toBe(502);
+    imap.addOk = true;
+    imap.calls = [];
+    expect((await del({ account: "gmail", path: "Obras", toInbox: true })).data).toEqual({ ok: true, moved: 1 });
+    expect(imap.calls).toEqual([["add", "1", ["\\Inbox"]], ["delete", "Obras"]]);
+    expect(ctx.store.get(decodeId(idOf(loose)))!.labels).toEqual(["\\Important", "\\Inbox"]);
+    expect(ctx.store.get(decodeId(idOf(other)))!.labels).toEqual(["Viajes"]);
+    expect(ctx.store.kept("gmail", ALL)).toContain(10);
   });
 
   it("no borra las del sistema ni las que tienen otras dentro", async () => {

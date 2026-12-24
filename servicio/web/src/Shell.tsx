@@ -538,7 +538,7 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
               const cur = routeRef.current;
               if (cur.account === account && (cur.folder === path || cur.label === path)) go({ page: "mail", view: "inbox", account }, true);
               void refresh(true);
-              say(deletingAccount.gmail ? `Etiqueta borrada: «${path}»` : `Carpeta borrada: «${path}»${moved ? ` · ${moved === 1 ? "1 correo" : `${moved} correos`} a Elementos eliminados` : ""}`);
+              say(`${deletingAccount.gmail ? "Etiqueta borrada" : "Carpeta borrada"}: «${path}»${moved ? ` · ${moved === 1 ? "1 correo" : `${moved} correos`} a ${deletingAccount.gmail ? "la bandeja de entrada" : "Elementos eliminados"}` : ""}`);
             }}
           />
         )}

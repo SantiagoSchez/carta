@@ -326,6 +326,11 @@ export function ftsQuery(q: string): string | null {
   return parseSearch(q).fts;
 }
 
+/** Un correo de Gmail que, sin esa etiqueta, solo se vería en Todos: ni bandeja, ni otra etiqueta propia, ni enviado o borrador. */
+export function looseWithout(labels: string[], name: string): boolean {
+  return !labels.some((l) => l !== name && (!l.startsWith("\\") || ["\\Inbox", "\\Sent", "\\Draft"].includes(l)));
+}
+
 export class Store {
   readonly db: Database.Database;
   private readonly listeners = new Set<() => void>();
@@ -887,18 +892,24 @@ export class Store {
     })();
   }
 
-  /** Borra una etiqueta de Gmail: los correos se quedan sin ella. */
-  removeLabel(account: string, name: string): void {
+  /** Borra una etiqueta de Gmail: los correos se quedan sin ella y, con `toInbox`, los sueltos vuelven a la bandeja. */
+  removeLabel(account: string, name: string, toInbox = false): void {
+    const rows = this.db
+      .prepare("SELECT folder, uid, labels FROM messages m WHERE account = ? AND EXISTS (SELECT 1 FROM json_each(m.labels) WHERE value = ?)")
+      .all(account, name) as { folder: string; uid: number; labels: string }[];
+    const set = this.db.prepare("UPDATE messages SET labels = ? WHERE account = ? AND folder = ? AND uid = ?");
     this.db.transaction(() => {
       this.db.prepare("DELETE FROM labels WHERE account = ? AND name = ?").run(account, name);
       this.db.prepare("DELETE FROM older WHERE account = ? AND scope = ?").run(account, name);
-      this.db
-        .prepare(
-          `UPDATE messages SET labels = (SELECT json_group_array(value) FROM json_each(messages.labels) WHERE value <> @name)
-           WHERE account = @account AND EXISTS (SELECT 1 FROM json_each(messages.labels) WHERE value = @name)`,
-        )
-        .run({ account, name });
+      for (const r of rows) {
+        const labels = json<string[]>(r.labels, []);
+        const left = labels.filter((l) => l !== name);
+        if (toInbox && looseWithout(labels, name)) left.push("\\Inbox");
+        set.run(JSON.stringify(left.sort()), account, r.folder, r.uid);
+      }
     })();
+    // Los antiguos estaban en la copia por la etiqueta: sin ella, la siguiente vuelta los quitaría.
+    for (const r of rows) this.keep(account, r.folder, [r.uid]);
     this.changed();
   }
 

@@ -124,6 +124,7 @@ export function MoveDialog({ account, current, onClose, onPick, onCreated }: Mov
 
 export function DeleteFolderDialog({ account, path, onClose, onDeleted }: { account: MailboxAccount; path: string; onClose: () => void; onDeleted: (moved: number) => void }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const [toInbox, setToInbox] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -140,7 +141,7 @@ export function DeleteFolderDialog({ account, path, onClose, onDeleted }: { acco
           setBusy(true);
           setError(null);
           try {
-            onDeleted((await api<{ moved: number }>("/api/folders", { method: "DELETE", body: { account: account.id, path } })).moved);
+            onDeleted((await api<{ moved: number }>("/api/folders", { method: "DELETE", body: { account: account.id, path, toInbox: account.gmail && toInbox } })).moved);
           } catch (err) {
             setError((err as Error).message);
             setBusy(false);
@@ -152,6 +153,12 @@ export function DeleteFolderDialog({ account, path, onClose, onDeleted }: { acco
           <p className="muted twb-subject">{accountLabel(account)}</p>
         </div>
         <p>{account.gmail ? "Los correos que la llevan no se borran: solo se quedan sin ella." : "Todos sus correos, también los antiguos que no ves en Carta, irán a Elementos eliminados."} No se puede deshacer desde Carta.</p>
+        {account.gmail && (
+          <label className="twb-check">
+            <input type="checkbox" checked={toInbox} onChange={(e) => setToInbox(e.target.checked)} />
+            <span>Devolver a la bandeja de entrada los que no tengan otra etiqueta. Si no, quedan en «Todos los correos».</span>
+          </label>
+        )}
         {error && (
           <p className="form-error" role="alert">
             {error}

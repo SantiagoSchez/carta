@@ -6,7 +6,8 @@ import type { ListResponse } from "imapflow";
 import type { Account } from "./config.js";
 import { withConnection, withImap } from "./imap.js";
 import type { SecretStore } from "./secrets.js";
-import { NON_MAIL, specialUseOf } from "./sync.js";
+import { looseWithout } from "./store.js";
+import { NON_MAIL, specialUseOf, uidRange } from "./sync.js";
 import { HttpError } from "./web.js";
 
 // A la papelera y al correo no deseado se va con sus botones, que hacen algo más que mover; en las otras no se dejan correos.
@@ -50,10 +51,12 @@ export async function createFolder(account: Account, secrets: SecretStore, rawNa
 }
 
 /**
- * Borra una carpeta creada por el usuario. En Gmail es una etiqueta: los correos se quedan, sin ella. En las demás, sus
- * correos van antes a la papelera de la cuenta.
+ * Borra una carpeta creada por el usuario. En Gmail es una etiqueta: los correos se quedan, sin ella, y con `toInbox`
+ * vuelven a la bandeja de entrada los que se quedarían sueltos (ver looseWithout). En las demás, sus correos van antes a
+ * la papelera de la cuenta. `moved` es cuántos correos han cambiado de sitio.
  */
-export async function deleteFolder(account: Account, secrets: SecretStore, path: string): Promise<{ moved: number }> {
+export async function deleteFolder(account: Account, secrets: SecretStore, path: string, toInbox = false): Promise<{ moved: number }> {
+  let returned = 0;
   const trash = await withImap(account, secrets, async (client) => {
     const list = await client.list();
     const f = list.find((x) => x.path === path);
@@ -66,6 +69,22 @@ export async function deleteFolder(account: Account, secrets: SecretStore, path:
       if (!dest) throw new HttpError(409, "Esta cuenta no tiene papelera a la que llevar sus correos");
       return dest.path;
     }
+    // Antes de borrarla: después ya no se sabría cuáles la llevaban.
+    if (toInbox) {
+      const lock = await client.getMailboxLock(path);
+      try {
+        const loose: number[] = [];
+        if (client.mailbox && client.mailbox.exists) {
+          for await (const m of client.fetch("1:*", { uid: true, labels: true })) if (looseWithout([...(m.labels ?? [])], path)) loose.push(m.uid);
+        }
+        if (loose.length && !(await client.messageFlagsAdd(uidRange(loose), ["\\Inbox"], { uid: true, useLabels: true }))) {
+          throw new HttpError(502, "Gmail no ha devuelto los correos a la bandeja de entrada: la etiqueta no se ha borrado");
+        }
+        returned = loose.length;
+      } finally {
+        lock.release();
+      }
+    }
     try {
       await client.mailboxDelete(path);
     } catch (err) {
@@ -74,7 +93,7 @@ export async function deleteFolder(account: Account, secrets: SecretStore, path:
     }
     return null;
   });
-  if (trash === null) return { moved: 0 };
+  if (trash === null) return { moved: returned };
   const r = await mergeFolder(account, secrets, path, trash);
   if (!r.deleted) throw new HttpError(409, `No se ha borrado «${path}»: le han quedado ${r.left} correos`);
   return { moved: r.moved };
