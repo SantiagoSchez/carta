@@ -378,8 +378,10 @@ export function splitMultipartRaw(body: Buffer, boundary: string): Buffer[] {
 }
 
 function extractArmoredBlock(text: string, label: string): string | null {
-  const re = new RegExp(`-----BEGIN ${label}-----[\\s\\S]*?-----END ${label}-----`);
-  return re.exec(text)?.[0] ?? null;
+  const start = text.indexOf(`-----BEGIN ${label}-----`);
+  const close = `-----END ${label}-----`;
+  const end = start < 0 ? -1 : text.indexOf(close, start);
+  return end < 0 ? null : text.slice(start, end + close.length);
 }
 
 function findMultipartSigned(raw: Buffer): { signedEntity: Buffer; signatureArmored: string } | null {

@@ -5,6 +5,7 @@ import MailComposer from "nodemailer/lib/mail-composer/index.js";
 import type Mail from "nodemailer/lib/mailer/index.js";
 import type { ParsedMail } from "mailparser";
 import type { Account } from "./config.js";
+import { cutElements, innerBody } from "./html.js";
 import { bodyText, formatAddresses, referencesOf } from "./messages.js";
 import type { Signature } from "./signatures.js";
 
@@ -104,8 +105,7 @@ function quoteHeader(o: ParsedMail, font: Account["font"]): { html: string; text
 
 /** HTML del original sin <html>/<head>/<body>, para meterlo en la cita. */
 function innerHtml(html: string): string {
-  const body = /<body\b[^>]*>([\s\S]*)<\/body>/i.exec(html);
-  return (body ? body[1]! : html).replace(/<head\b[\s\S]*?<\/head>/i, "");
+  return cutElements(innerBody(html), "head").rest;
 }
 
 export async function composeDraft(account: Account, input: DraftInput, signature: Signature | null, original?: ParsedMail, replyAll = false): Promise<Composed> {

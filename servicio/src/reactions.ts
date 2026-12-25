@@ -17,7 +17,7 @@ export const GMAIL_REACTION = "text/vnd.google.email-reaction+json";
 
 const ONE_EMOJI = new RegExp("^\\p{RGI_Emoji}$", "v");
 const OUTLOOK: Record<string, string | null> = { like: "👍", heart: "❤️", celebrate: "🎉", laugh: "😄", surprised: "😮", sad: "😢", "0": null };
-const OUTLOOK_IMAGE = /<img\b[^>]*\bsrc\s*=\s*["']?https:\/\/[a-z0-9.-]+\.(?:office\.net|office\.com|static\.microsoft)\/assets\/reaction\/[^"'\s>]*[^>]*>/i;
+const OUTLOOK_IMAGE = /^<img\b[^>]*\bsrc\s*=\s*["']?https:\/\/[a-z0-9.-]+\.(?:office\.net|office\.com|static\.microsoft)\/assets\/reaction\/[^"'\s>]*[^>]*>/i;
 
 export function gmailReaction(content: Buffer | string): Reaction | null {
   try {
@@ -31,13 +31,19 @@ export function gmailReaction(content: Buffer | string): Reaction | null {
 
 /** La imagen tiene que ser lo primero del correo: citada en una respuesta normal, no cuenta. */
 export function outlookReaction(html: string | null | undefined, toText: (html: string) => string): Reaction | null {
-  const image = html ? OUTLOOK_IMAGE.exec(html) : null;
-  if (!html || !image) return null;
+  // Se mira en todo lo que llega: solo la etiqueta de la primera imagen de reacción, y no más de lo que mide una.
+  const at = html ? html.search(/\/assets\/reaction\//i) : -1;
+  if (!html || at < 0) return null;
+  const from = Math.max(at - 2048, 0);
+  const start = from + html.slice(from, at).lastIndexOf("<");
+  if (start < from) return null;
+  const image = OUTLOOK_IMAGE.exec(html.slice(start, at + 2048));
+  if (!image) return null;
   const alt = /\balt\s*=\s*["']?([a-z0]+)/i.exec(image[0])?.[1]?.toLowerCase();
   const type = alt !== undefined && alt in OUTLOOK ? alt : /\/reaction\/([a-z0]+)\./i.exec(image[0])?.[1]?.toLowerCase();
   if (type === undefined || !(type in OUTLOOK)) return null;
-  if (toText(html.slice(0, image.index)).trim()) return null;
-  const line = toText(html.slice(image.index + image[0].length)).trim().split("\n")[0]!.trim();
+  if (toText(html.slice(0, start)).trim()) return null;
+  const line = toText(html.slice(start + image[0].length)).trim().split("\n")[0]!.trim();
   if (!/^[^:：]{1,200}[:：]$/.test(line)) return null;
   return { emoji: OUTLOOK[type]!, via: "outlook" };
 }

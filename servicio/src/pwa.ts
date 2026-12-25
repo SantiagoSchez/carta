@@ -763,6 +763,7 @@ function openEvents(ctx: PwaContext, req: IncomingMessage, res: ServerResponse):
 /** Nombre de fichero seguro acabado en .eml a partir del asunto del correo. */
 export function emlFilename(subject: string): string {
   const cleaned = subject
+    .slice(0, 1000)
     .replace(/[\x00-\x1f\x7f<>:"/\\|?*]+/g, " ")
     .replace(/\s+/g, " ")
     .trim()

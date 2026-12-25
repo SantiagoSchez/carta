@@ -21,6 +21,7 @@ import type Mail from "nodemailer/lib/mailer/index.js";
 import { accessToken } from "./auth/microsoft.js";
 import { escapeHtml, fontStyle, replySubject, textToHtml } from "./compose.js";
 import { findAccount, type Account } from "./config.js";
+import { cutElements, cutTags, innerBody } from "./html.js";
 import { resolveFolder, withImap } from "./imap.js";
 import { decodeId, encodeId, type MessageRef } from "./messages.js";
 import { assembleProtectedMime, Pgp, protectMime } from "./pgp.js";
@@ -158,10 +159,8 @@ function people(list: Address[]): string {
 function bodyForEditor(id: string, msg: StoredMessage, font: Account["font"]): string {
   if (msg.pgp === "encrypted" && !msg.bodyHtml && !msg.bodyText) return textToHtml("[Mensaje cifrado con PGP]", font);
   if (!msg.bodyHtml) return textToHtml(msg.bodyText, font);
-  const styles = [...msg.bodyHtml.matchAll(/<style\b[^>]*>[\s\S]*?<\/style>/gi)].map((m) => m[0]).join("\n");
-  const body = /<body\b[^>]*>([\s\S]*)<\/body>/i.exec(msg.bodyHtml);
-  let html = (body ? body[1]! : msg.bodyHtml).replace(/<head\b[\s\S]*?<\/head>/i, "").replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "");
-  html = html.replace(/<script\b[\s\S]*?<\/script>/gi, "");
+  const styles = cutElements(msg.bodyHtml, "style").cut.join("\n");
+  let html = cutElements(cutElements(innerBody(msg.bodyHtml), "head").rest, "style|script").rest;
   for (const p of msg.inline) {
     if (p.cid) html = html.replace(new RegExp(`cid:${p.cid.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "gi"), `/api/messages/${id}/parts/${encodeURIComponent(p.part)}`);
   }
@@ -356,12 +355,12 @@ async function startFor(ctx: PwaContext, mode: ComposeMode, id?: string, account
 
 /** Quita del HTML lo que no puede ir en un correo: scripts, marcos, formularios y manejadores de eventos. */
 export function cleanHtml(html: string): string {
-  return html
-    .replace(/<(script|iframe|frame|frameset|object|embed|applet|form)\b[\s\S]*?<\/\1\s*>/gi, "")
-    .replace(/<(script|iframe|frame|object|embed|applet|base|meta|link)\b[^>]*>/gi, "")
-    .replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+  const { rest } = cutElements(html, "script|iframe|frame|frameset|object|embed|applet|form");
+  // (?<!\s): los espacios seguidos se miran una vez, y no desde cada uno.
+  return cutTags(rest, "script|iframe|frame|object|embed|applet|base|meta|link")
+    .replace(/(?<!\s)\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
     .replace(/(href|src)\s*=\s*(["'])\s*javascript:[^"']*\2/gi, '$1=$2#$2')
-    .replace(/\s+contenteditable\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+    .replace(/(?<!\s)\s+contenteditable\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "");
 }
 
 const DATA_IMAGE = /^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=\s]+)$/i;
