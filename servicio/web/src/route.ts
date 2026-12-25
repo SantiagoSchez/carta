@@ -39,13 +39,12 @@ export function href(r: Route): string {
   return `${page === "settings" ? "/ajustes" : "/"}${qs ? `?${qs}` : ""}`;
 }
 
-// El menú lateral y el botón de atrás. En el móvil, bajo la lista de correos hay siempre dos entradas más del historial:
+// El menú lateral y el botón de atrás. En el móvil, bajo la lista de correos hay siempre otra entrada del historial:
 //
-//   -2 la lista   -1 el menú abierto   0 la lista   1… un correo, el editor, una búsqueda, los ajustes
+//   -1 el menú abierto   0 la lista   1… un correo, el editor, una búsqueda, los ajustes
 //
-// Desde la lista (0), «atrás» abre el menú; otra vez, lo cierra; y otra, sale de la app. Tocar algo tras cerrarlo así
-// vuelve a poner las dos entradas. Se ponen antes, y no al pulsar «atrás», porque Chrome se salta las que se añaden sin
-// que se haya tocado la página. Fuera de la lista (y en tabletas), abrir el menú añade una entrada (over) que «atrás» quita.
+// Desde la lista (0), «atrás» abre el menú; otra vez, sale de la app. La entrada se pone antes, y no al pulsar «atrás»,
+// porque Chrome se salta las que se añaden sin que se haya tocado la página. Fuera de la lista (y en tabletas), abrir el menú añade una entrada (over) que «atrás» quita.
 interface Entry {
   /** Su sitio respecto a la lista; sin él, el historial normal (pantallas anchas, o se entró por un enlace directo). */
   d?: number;
@@ -73,13 +72,11 @@ export function useRoute(): { route: Route; go: (r: Route, replace?: boolean) =>
   }, []);
 
   useEffect(() => {
-    const arm = () => {
+    if (phone() && isList(current.current) && entry().d === undefined && !entry().over) {
       const url = href(current.current);
-      if (entry().d === undefined) swap({ d: -2 }, url);
-      push({ d: -1 }, url);
+      swap({ d: -1 }, url);
       push({ d: 0 }, url);
-    };
-    if (phone() && isList(current.current) && entry().d === undefined && !entry().over) arm();
+    }
     const onPop = () => {
       const e = entry();
       const back = returning.current;
@@ -92,15 +89,8 @@ export function useRoute(): { route: Route; go: (r: Route, replace?: boolean) =>
       if (e.d !== undefined && e.d < 0 && isList(current.current)) swap(e, href(current.current));
       show(parse());
     };
-    const onTouch = () => {
-      if (entry().d === -2 && isList(current.current)) arm();
-    };
     addEventListener("popstate", onPop);
-    addEventListener("pointerup", onTouch, true);
-    return () => {
-      removeEventListener("popstate", onPop);
-      removeEventListener("pointerup", onTouch, true);
-    };
+    return () => removeEventListener("popstate", onPop);
   }, [show]);
 
   const setMenu = useCallback((open: boolean) => {
@@ -110,7 +100,6 @@ export function useRoute(): { route: Route; go: (r: Route, replace?: boolean) =>
     setMenuState(open);
     if (open) {
       if (e.d === 0) history.back();
-      else if (e.d === -2) push({ d: -1 }, url);
       else push({ over: true, d: e.d === undefined ? undefined : e.d + 1 }, url);
     } else if (e.over) history.back();
     else push({ d: 0 }, url);
@@ -130,8 +119,7 @@ export function useRoute(): { route: Route; go: (r: Route, replace?: boolean) =>
       }
       if (isList(r) && (e.d !== undefined || phone())) {
         if (e.d === undefined) {
-          swap({ d: -2 }, url);
-          push({ d: -1 }, url);
+          swap({ d: -1 }, url);
           push({ d: 0 }, url);
         } else if (e.d > 0) {
           // A la lista se vuelve, no se avanza: así «atrás» no reabre el correo que se acaba de cerrar.
@@ -140,15 +128,11 @@ export function useRoute(): { route: Route; go: (r: Route, replace?: boolean) =>
           history.go(-e.d);
           return;
         } else if (e.d === 0 || replace) swap(e, url);
-        else {
-          if (e.d === -2) push({ d: -1 }, url);
-          push({ d: 0 }, url);
-        }
+        else push({ d: 0 }, url);
         return show(parse());
       }
       if (e.d !== undefined && e.d < 0) {
         // Desde el menú, lo que se abre queda encima de la lista.
-        if (e.d === -2) push({ d: -1 }, here);
         push({ d: 0 }, here);
         push({ d: 1 }, url);
       } else if (e.over) {

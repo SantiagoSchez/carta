@@ -12,7 +12,7 @@ De la versión más reciente a la más antigua. Las versiones siguen [SemVer](ht
 - Borrar carpetas y etiquetas desde la barra lateral. En Gmail los correos solo pierden la etiqueta y, si no tienen otra, vuelven a la bandeja de entrada (se puede desmarcar); en las demás cuentas van a Elementos eliminados.
 - Cargar correos de hace más de 90 días: al final de cada bandeja, carpeta o etiqueta, un botón trae la siguiente tanda del servidor, y se queda en Carta. Lo que ya está en Carta se va cargando solo al bajar por la lista.
 - Atajos de teclado como los de Gmail para escribir, responder, reenviar, eliminar, archivar, mover y enviar. Se cambian en Ajustes › Atajos. También funcionan después de pulsar dentro de un correo.
-- En el móvil, el botón de atrás abre el menú lateral desde la lista de correos y lo cierra si está abierto. Pulsado otra vez, sale de la app.
+- En el móvil, el botón de atrás abre el menú lateral desde la lista de correos. Pulsado otra vez, sale de la app.
 - Los adjuntos se pueden abrir mientras se escribe: los PDF, las imágenes y los textos, en otra pestaña; los demás se descargan.
 - Las reacciones con emojis que llegan por correo desde Gmail y Outlook salen bajo el correo al que responden, con quién las puso, y no como correos sueltos del hilo. Al pulsarlas se ve el correo original. Las que se ponen entre buzones de Microsoft 365 no se ven: no llegan por IMAP.
 
