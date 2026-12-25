@@ -9,6 +9,7 @@ import { createHttpServer } from "../src/http.js";
 import { FileSecretStore } from "../src/secrets.js";
 import { APP_VERSION, UpdateChecker } from "../src/updates.js";
 import { Uploads } from "../src/uploads.js";
+import { KEY_MS, viewKeyValid } from "../src/viewkeys.js";
 import { Auth } from "../src/auth.js";
 import type { ServerContext } from "../src/http.js";
 import { encodeId } from "../src/messages.js";
@@ -48,6 +49,23 @@ const api = (path: string, init: RequestInit & { token?: string } = {}) =>
     ...init,
     headers: { "Content-Type": "application/json", ...(init.token ? { Authorization: `Bearer ${init.token}` } : {}) },
   });
+
+describe("enlaces firmados para ver adjuntos", () => {
+  it("abren sin sesión ese fichero y ningún otro, hasta que caducan", async () => {
+    const [a, b] = [ctx.uploads.put("a.pdf", Buffer.from("%PDF-a")), ctx.uploads.put("b.pdf", Buffer.from("%PDF-b"))];
+    const path = `/api/uploads/${a.id}`;
+    const signed = await api("/api/view-keys", { method: "POST", token: ADMIN, body: JSON.stringify({ paths: [path, "/api/mailboxes"] }) });
+    const { keys } = (await signed.json()) as { keys: Record<string, string> };
+    expect(Object.keys(keys)).toEqual([path]);
+    const key = encodeURIComponent(keys[path]!);
+    const ok = await api(`${path}?key=${key}`);
+    expect([ok.status, ok.headers.get("content-type"), await ok.text()]).toEqual([200, "application/pdf", "%PDF-a"]);
+    for (const other of [path, `${path}?key=${key}x`, `/api/uploads/${b.id}?key=${key}`, `/api/mailboxes?key=${key}`]) expect((await api(other)).status).toBe(401);
+    expect((await api(`${path}?key=${key}`, { method: "DELETE" })).status).toBe(401);
+    expect((await api("/api/view-keys", { method: "POST", body: JSON.stringify({ paths: [path] }) })).status).toBe(401);
+    expect(viewKeyValid(path, keys[path]!, Date.now() + KEY_MS + 1)).toBe(false);
+  });
+});
 
 const account = {
   id: "estudio",

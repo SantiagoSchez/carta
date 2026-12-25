@@ -1,6 +1,6 @@
 // Escribir un correo: nuevo, respuesta, respuesta a todos, reenvío o un borrador que se retoma (también los de
-// Claude). Ocupa el sitio del lector. Lo escrito se guarda solo en Borradores del servidor (y se ve en Outlook) a
-// los pocos segundos de dejar de escribir y al cerrar. Enviar lo pasa a la bandeja de salida de Shell, que espera
+// Claude). Ocupa el sitio del lector. Lo escrito se guarda solo en Borradores del servidor (y se ve en Outlook) nada más
+// empezar, a los pocos segundos de dejar de escribir, al salir de la app y al cerrar. Enviar lo pasa a la bandeja de salida de Shell, que espera
 // unos segundos por si se deshace.
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -85,7 +85,9 @@ interface Attachment {
 }
 
 const MAX_TOTAL = 25 * 1024 * 1024;
-const AUTOSAVE_MS = 6000;
+const FIRST_SAVE_MS = 1000; // el borrador se crea al empezar a escribir, sin esperar a que se pare
+const AUTOSAVE_MS = 6000; // después, al dejar de escribir…
+const MAX_UNSAVED_MS = 20_000; // …y como mucho cada tanto, si no se para
 let keys = 0;
 
 async function upload(file: File): Promise<AttachmentRef> {
@@ -100,8 +102,29 @@ async function upload(file: File): Promise<AttachmentRef> {
   return { upload: data.id };
 }
 
-function attachmentUrl(ref: AttachmentRef, download: boolean): string {
+function attachmentUrl(ref: AttachmentRef, download = false): string {
   return "upload" in ref ? uploadUrl(ref.upload, download) : partUrl(ref.message, ref.part, download);
+}
+
+/** Las firmas para abrir esos adjuntos en otra ventana, que en el móvil no lleva la sesión. Se piden antes de pulsar: un
+ *  enlace que espera una respuesta lo bloquea el navegador. */
+function useViewKeys(files: { ref: AttachmentRef | null; filename: string }[]): Record<string, string> {
+  const [keys, setKeys] = useState<Record<string, string>>({});
+  const paths = JSON.stringify(files.flatMap((f) => (f.ref && previewable(f.filename) ? [attachmentUrl(f.ref)] : [])));
+  useEffect(() => {
+    if (paths === "[]") return;
+    const ask = () => void api<{ keys: Record<string, string> }>("/api/view-keys", { method: "POST", body: { paths: JSON.parse(paths) } }).then((r) => setKeys(r.keys), () => undefined);
+    // Caducan a las dos horas; al volver a la app se piden otra vez, que el temporizador puede haberse parado.
+    const onVisible = () => document.visibilityState === "visible" && ask();
+    ask();
+    const timer = window.setInterval(ask, 60 * 60_000);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [paths]);
+  return keys;
 }
 
 const TITLES: Record<ComposeMode, string> = { new: "Correo nuevo", reply: "Responder", replyall: "Responder a todos", forward: "Reenviar", draft: "Borrador" };
@@ -175,6 +198,11 @@ function ComposerForm({ spec, accounts, start, onClose, onSend, onDraftSaved, sa
   const [keyCheck, setKeyCheck] = useState<PgpRecipientCheck | null>(null);
   const [checkingKeys, setCheckingKeys] = useState(false);
   const [status, setStatus] = useState<string>("");
+  const viewKeys = useViewKeys(files);
+  const viewUrl = (ref: AttachmentRef) => {
+    const url = attachmentUrl(ref);
+    return viewKeys[url] ? `${url}?key=${encodeURIComponent(viewKeys[url])}` : url;
+  };
   const editor = useRef<EditorHandle>(null);
   const subjectInput = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -186,6 +214,7 @@ function ComposerForm({ spec, accounts, start, onClose, onSend, onDraftSaved, sa
   const draft = useRef(start.replaces ?? null);
   const dirty = useRef(false);
   const changes = useRef(0);
+  const unsavedSince = useRef(0);
   const saving = useRef<Promise<void> | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const closed = useRef(false);
@@ -256,11 +285,28 @@ function ComposerForm({ spec, accounts, start, onClose, onSend, onDraftSaved, sa
 
   const changed = useCallback(() => {
     if (closed.current) return;
+    if (!dirty.current || !unsavedSince.current) unsavedSince.current = Date.now();
     dirty.current = true;
     changes.current++;
     clearTimeout(timer.current);
     if (latest.current.pgpEncrypt) return;
-    timer.current = window.setTimeout(() => void save().catch(() => undefined), AUTOSAVE_MS);
+    const elapsed = Date.now() - unsavedSince.current;
+    const wait = draft.current || saving.current ? Math.min(AUTOSAVE_MS, MAX_UNSAVED_MS - elapsed) : FIRST_SAVE_MS - elapsed;
+    timer.current = window.setTimeout(() => {
+      unsavedSince.current = 0;
+      void save().catch(() => undefined);
+    }, Math.max(wait, 0));
+  }, [save]);
+
+  // Al salir de la app (otra app, un adjunto en otra ventana, bloquear el móvil) se guarda ya: puede que no se vuelva.
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState !== "hidden" || !dirty.current || closed.current) return;
+      clearTimeout(timer.current);
+      void save().catch(() => undefined);
+    };
+    document.addEventListener("visibilitychange", onHide);
+    return () => document.removeEventListener("visibilitychange", onHide);
   }, [save]);
 
   const onEditorChange = useCallback(
@@ -625,7 +671,7 @@ function ComposerForm({ spec, accounts, start, onClose, onSend, onDraftSaved, sa
                   // Lo que el navegador sabe enseñar se abre en otra pestaña; lo demás se descarga.
                   <a
                     className="att-name"
-                    href={attachmentUrl(f.ref, !previewable(f.filename))}
+                    href={previewable(f.filename) ? viewUrl(f.ref) : attachmentUrl(f.ref, true)}
                     title={previewable(f.filename) ? `Ver ${f.filename}` : `Descargar ${f.filename}`}
                     {...(previewable(f.filename) ? { target: "_blank", rel: "noopener" } : { download: f.filename })}
                   >

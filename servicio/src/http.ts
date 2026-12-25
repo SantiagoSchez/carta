@@ -43,6 +43,7 @@ import { mergeFolder } from "./folders.js";
 import { APP_VERSION, type UpdateChecker } from "./updates.js";
 import { embedImages } from "./signatures.js";
 import { UploadError } from "./uploads.js";
+import { viewKeyValid } from "./viewkeys.js";
 import { field, HttpError, readJson, send, tokenMatches } from "./web.js";
 
 export interface HttpOptions {
@@ -317,7 +318,8 @@ export function createHttpServer(ctx: ServerContext, opts: HttpOptions): Server 
           return send(res, 200, { authenticated: admin || session, passwordSet: ctx.auth.passwordSet() });
         }
         if (await handleAuth(ctx, req, res, path)) return;
-        if (!admin && !session) return send(res, 401, { error: "unauthorized" });
+        const viewing = req.method === "GET" && viewKeyValid(path, url.searchParams.get("key"));
+        if (!admin && !session && !viewing) return send(res, 401, { error: "unauthorized" });
         // Con la cookie, lo que cambia algo tiene que venir de la PWA (SameSite=Strict ya lo cubre; esto es un cinturón).
         if (session && req.method !== "GET" && req.headers["x-mail-client"] !== "pwa") {
           return send(res, 403, { error: "Falta la cabecera X-Mail-Client" });

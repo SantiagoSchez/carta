@@ -16,6 +16,10 @@ De la versión más reciente a la más antigua. Las versiones siguen [SemVer](ht
 - Los adjuntos se pueden abrir mientras se escribe: los PDF, las imágenes y los textos, en otra pestaña; los demás se descargan.
 - Las reacciones con emojis que llegan por correo desde Gmail y Outlook salen bajo el correo al que responden, con quién las puso, y no como correos sueltos del hilo. Al pulsarlas se ve el correo original. Las que se ponen entre buzones de Microsoft 365 no se ven: no llegan por IMAP.
 
+### Cambiado
+
+- Un correo se guarda en Borradores en cuanto se empieza a escribir, y también al salir de la app, sin esperar a que se deje de teclear.
+
 ### Corregido
 
 - Al recargar la app varias veces seguidas o tenerla abierta en muchas pestañas, ya no se queda sin cargar las cuentas.

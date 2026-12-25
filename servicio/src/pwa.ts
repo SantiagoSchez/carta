@@ -37,6 +37,7 @@
 //   POST   /api/compose/discard              {account, replaces}  descarta: borra el borrador guardado
 //   POST   /api/uploads?filename=            el fichero en el cuerpo: un adjunto para el editor → {id, filename, size}
 //   GET    /api/uploads/:id                  ese adjunto, para verlo desde el editor (?download=1 para bajarlo)
+//   POST   /api/view-keys                    {paths}  firma esas rutas de adjuntos para abrirlas sin la cookie (?key=) → {keys}
 //   GET    /api/contacts?q=&limit=           direcciones para autocompletar, de la copia local
 //   GET    /api/twb                          si hay token de twb y qué permite (lo prueba contra twb; ?check=0, sin probarlo)
 //   PUT    /api/twb/token, DELETE …          {token}  guarda el token de twb (de lectura y escritura) o lo quita
@@ -66,6 +67,7 @@ import { composeStart, deleteDraftOnServer, discardDraft, resolveReplacedDraftId
 import { Pgp } from "./pgp.js";
 import type { Contact } from "./store.js";
 import { createFolder, deleteFolder, isDestination } from "./folders.js";
+import { viewKey } from "./viewkeys.js";
 import { attachmentHeaders, boolField, field, HttpError, readJson, send } from "./web.js";
 import { actionTask, mailOrigin, parseActions, TaskBody, Twb } from "./twb.js";
 import { z } from "zod";
@@ -834,6 +836,11 @@ export async function handlePwa(ctx: PwaContext, req: IncomingMessage, res: Serv
       return ok({ ok: r.ok, messageId: r.messageId });
     }
     return false;
+  }
+  if (resource === "view-keys" && !id && method === "POST") {
+    const body = z.object({ paths: z.array(z.string().max(2000)).max(200) }).safeParse(await readJson(req, 500_000));
+    if (!body.success) throw new HttpError(400, "Faltan las rutas");
+    return ok({ keys: Object.fromEntries(body.data.paths.flatMap((p) => { const key = viewKey(p); return key ? [[p, key]] : []; })) });
   }
   if (resource === "uploads" && !id && method === "POST") {
     const filename = url.searchParams.get("filename") ?? "";
