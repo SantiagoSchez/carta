@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { authorizeUrl, redeem } from "./auth/microsoft.js";
-import { cacheDir, dataDir, findAccount, loadSettings } from "./config.js";
+import { cacheDir, dataDir, findAccount, loadSettings, trackingConfig } from "./config.js";
 import { enableSessions, folderSummary, withImap } from "./imap.js";
 import { InboxWatcher } from "./watch.js";
 import { join } from "node:path";
@@ -19,6 +19,7 @@ import { FileSecretStore } from "./secrets.js";
 import { Prefs } from "./prefs.js";
 import { Store } from "./store.js";
 import { Syncer } from "./sync.js";
+import { createPixelServer, Tracking } from "./tracking.js";
 import { UpdateChecker } from "./updates.js";
 import { Uploads } from "./uploads.js";
 
@@ -82,6 +83,14 @@ async function main(argv: string[]) {
       const server: ServerContext = { ...ctx, store, prefs, syncer: undefined!, scheduled: undefined!, auth: new Auth(dir, secrets), updates: new UpdateChecker(dir, { branch: process.env.DEPLOY_BRANCH }) };
       // La sincronización lee las cuentas de server.settings, que cambian al guardarlas desde la API.
       server.syncer = new Syncer({ store, secrets, settings: () => server.settings, prefs });
+      const pixel = trackingConfig();
+      if (pixel) {
+        const tracking = new Tracking(dir, pixel.url, () => store.changed());
+        server.tracking = tracking;
+        createPixelServer(tracking)
+          .on("error", (err) => console.error(`No se puede abrir el puerto del seguimiento: ${err.message}`))
+          .listen(pixel.port, pixel.host, () => console.log(`Imagen de seguimiento en http://${pixel.host}:${pixel.port}, pública en ${pixel.url}`));
+      }
       server.scheduled = new Scheduled(server);
       enableSessions();
       server.updates.start();

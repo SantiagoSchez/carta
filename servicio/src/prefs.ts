@@ -20,6 +20,7 @@ interface Data {
   sentCopy: Record<string, SentCopy>;
   twbActions: TwbAction[];
   pgpSignByDefault: Record<string, boolean>;
+  trackByDefault: boolean;
 }
 
 export class Prefs {
@@ -38,6 +39,7 @@ export class Prefs {
       sentCopy: raw.sentCopy ?? {},
       twbActions: raw.twbActions ?? [],
       pgpSignByDefault: raw.pgpSignByDefault ?? {},
+      trackByDefault: raw.trackByDefault ?? false,
     };
   }
 
@@ -179,6 +181,16 @@ export class Prefs {
 
   setPgpSignByDefault(account: string, on: boolean): void {
     this.data.pgpSignByDefault = { ...this.data.pgpSignByDefault, [account]: on };
+    this.save();
+  }
+
+  /** Si los correos se envían con seguimiento de aperturas salvo que se quite (tracking.ts). */
+  trackByDefault(): boolean {
+    return this.data.trackByDefault;
+  }
+
+  setTrackByDefault(on: boolean): void {
+    this.data.trackByDefault = on;
     this.save();
   }
 

@@ -129,6 +129,8 @@ export interface Mailboxes {
   sync: Record<string, SyncStatus>;
   /** Los correos programados que hay, y cuántos no han podido salir. */
   scheduled: { total: number; failed: number };
+  /** El seguimiento de aperturas: si el servidor lo tiene configurado y si se activa solo al escribir. */
+  tracking: { enabled: boolean; byDefault: boolean };
 }
 
 export interface AccountConfig {

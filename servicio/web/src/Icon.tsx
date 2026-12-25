@@ -16,6 +16,8 @@ const PATHS = {
   archive: "M4 5h16v4H4zM5 9v10h14V9M10 13h4",
   trash: "M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13M10 11v5M14 11v5",
   junk: "M4 8l3-4h10l3 4v11H4zM4 8h16M9 12l6 6M15 12l-6 6",
+  eye: "M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+  chart: "M4 20h16M7 16v-4M12 16V6M17 16v-7",
   clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2",
   folder: "M3 6h6l2 2h10v11H3z",
   plus: "M12 5v14M5 12h14",

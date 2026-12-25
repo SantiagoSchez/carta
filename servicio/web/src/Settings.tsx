@@ -8,6 +8,7 @@ import { accountLabel } from "./names";
 import { UNDO_KEY, undoSeconds } from "./sending";
 import { href, type Route } from "./route";
 import { ShortcutsSettings } from "./ShortcutsSettings";
+import { TrackingSettings } from "./Tracking";
 import { SignatureEditor } from "./SignatureEditor";
 import { PgpSettings } from "./PgpSettings";
 import { PALETTES, type Mode, type Theme } from "./theme";
@@ -28,6 +29,7 @@ const TABS = [
   { id: "firmas", name: "Firmas" },
   { id: "pgp", name: "PGP" },
   { id: "envio", name: "Envío" },
+  { id: "seguimiento", name: "Seguimiento" },
   { id: "apariencia", name: "Apariencia" },
   { id: "gestos", name: "Gestos" },
   { id: "atajos", name: "Atajos" },
@@ -91,6 +93,7 @@ export function Settings({ route, go, mailboxes, onChanged, onLogout, onMenu, th
         {tab === "gestos" && <GesturesTab />}
         {tab === "atajos" && <ShortcutsSettings />}
         {tab === "envio" && <SendingTab />}
+        {tab === "seguimiento" && <TrackingSettings onChanged={onChanged} />}
         {tab === "privacidad" && <PrivacyTab />}
         {tab === "twb" && <TwbTab />}
         {tab === "sincronizacion" && <SyncTab mailboxes={mailboxes} onChanged={onChanged} />}

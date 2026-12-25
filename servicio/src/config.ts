@@ -94,6 +94,17 @@ export function publicUrl(): string {
   return (process.env.MAIL_PUBLIC_URL ?? "http://127.0.0.1:8080").replace(/\/+$/, "");
 }
 
+/** Dirección pública de la imagen de seguimiento (tracking.ts); sin MAIL_TRACKING_URL, no hay seguimiento. */
+export function trackingConfig(): { url: string; host: string; port: number } | null {
+  const url = (process.env.MAIL_TRACKING_URL ?? "").trim().replace(/\/+$/, "");
+  if (!url) return null;
+  if (!URL.canParse(url) || !/^https?:$/.test(new URL(url).protocol) || /["'<>\s?#]/.test(url)) {
+    console.warn(`MAIL_TRACKING_URL no es una dirección válida («${url}»): el seguimiento queda desactivado`);
+    return null;
+  }
+  return { url, host: process.env.MAIL_TRACKING_HOST ?? "127.0.0.1", port: Number(process.env.MAIL_TRACKING_PORT ?? 8081) };
+}
+
 export function loadSettings(dir = dataDir()): Settings {
   const path = join(dir, "accounts.json");
   let raw: unknown = {};

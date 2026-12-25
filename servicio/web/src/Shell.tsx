@@ -14,6 +14,7 @@ import { Reader } from "./Reader";
 import { useRoute, type Route } from "./route";
 import { when } from "./schedule";
 import { ScheduledList } from "./Scheduled";
+import { TrackingPage } from "./Tracking";
 import { Settings } from "./Settings";
 import { Sidebar } from "./Sidebar";
 import { UpdateBanner, useUpdates } from "./updates";
@@ -503,11 +504,13 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
   return (
     <div className="frame">
       <UpdateBanner {...updates} />
-      <div className={`shell ${route.page === "settings" ? "settings-open" : ""} ${route.m || route.c ? "has-message" : ""} ${navOpen ? "nav-open" : ""}`}>
+      <div className={`shell ${route.page === "settings" || route.page === "tracking" ? "settings-open" : ""} ${route.m || route.c ? "has-message" : ""} ${navOpen ? "nav-open" : ""}`}>
         <Sidebar data={data} version={updates.info} route={route} go={go} onSync={() => void syncNow()} onClose={() => setNavOpen(false)} onCompose={() => compose("new")} onNewFolder={setNewFolderIn} onDeleteFolder={(account, path) => setDeleting({ account, path })} />
         <div className="scrim" onClick={() => setNavOpen(false)} aria-hidden="true" />
         {route.page === "settings" ? (
           <Settings route={route} go={go} mailboxes={data} onChanged={() => void refresh()} onLogout={onLogout} onMenu={() => setNavOpen(true)} theme={theme} setTheme={setTheme} updates={updates} />
+        ) : route.page === "tracking" ? (
+          <TrackingPage accounts={accounts} version={version} go={go} onMenu={() => setNavOpen(true)} />
         ) : route.page === "scheduled" ? (
           <>
             <ScheduledList accounts={accounts} version={version} onMenu={() => setNavOpen(true)} onEdit={editScheduled} say={say} />
@@ -533,7 +536,7 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
               onSelectMessage={onSelectMessage}
             />
             {route.c ? (
-              <Composer key={composeSession.current.key} spec={route.c} defaultAccount={route.account} accounts={accounts} restore={restore} onClose={closeCompose} onSend={onSend} onDraftSaved={onDraftSaved} say={say} />
+              <Composer key={composeSession.current.key} spec={route.c} defaultAccount={route.account} accounts={accounts} tracking={data?.tracking} restore={restore} onClose={closeCompose} onSend={onSend} onDraftSaved={onDraftSaved} say={say} />
             ) : (
               <Reader
                 route={route}

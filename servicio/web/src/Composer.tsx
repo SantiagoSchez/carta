@@ -48,6 +48,8 @@ export interface ComposeStart {
   pgp?: { available: boolean; signByDefault: boolean; fingerprint?: string };
   /** Opciones PGP elegidas (conservadas al deshacer un envío). */
   pgpChoice?: { sign: boolean; encrypt: boolean };
+  /** Seguimiento elegido (conservado al deshacer un envío). */
+  trackChoice?: boolean;
 }
 
 export interface Outgoing {
@@ -63,6 +65,7 @@ export interface Outgoing {
   attachments: AttachmentRef[];
   replaces?: { id: string | null; messageId: string | null };
   pgp?: { sign?: boolean; encrypt?: boolean };
+  track?: boolean;
 }
 
 /** Lo que hace falta para volver a abrir el editor tal cual (al deshacer un envío o si falla). */
@@ -134,6 +137,8 @@ interface Props {
   spec: string;
   defaultAccount?: string;
   accounts: MailboxAccount[];
+  /** El seguimiento de aperturas: si se puede y si va activado de fábrica. */
+  tracking?: { enabled: boolean; byDefault: boolean };
   restore: ComposeSnapshot | null;
   onClose: (message?: string) => void;
   /** Con `at`, no se envía: se programa para esa hora. */
@@ -184,7 +189,7 @@ export function Composer(props: Props) {
   return <ComposerForm {...props} start={start} />;
 }
 
-function ComposerForm({ spec, accounts, start, onClose, onSend, onDraftSaved, say }: Props & { start: ComposeStart }) {
+function ComposerForm({ spec, accounts, tracking, start, onClose, onSend, onDraftSaved, say }: Props & { start: ComposeStart }) {
   const { mode } = parseSpec(spec);
   const [account, setAccount] = useState(start.account);
   const [to, setTo] = useState(start.to);
@@ -197,6 +202,9 @@ function ComposerForm({ spec, accounts, start, onClose, onSend, onDraftSaved, sa
   const [pgpInfo, setPgpInfo] = useState(() => start.pgp ?? { available: false, signByDefault: false });
   const [pgpSign, setPgpSign] = useState(() => start.pgpChoice?.sign ?? (!!start.pgp?.available && !!start.pgp?.signByDefault));
   const [pgpEncrypt, setPgpEncrypt] = useState(() => start.pgpChoice?.encrypt ?? false);
+  // Hasta que se toca el botón, lo que digan los ajustes, que pueden llegar después de abrirse el editor.
+  const [trackChoice, setTrackChoice] = useState(start.trackChoice);
+  const track = !!tracking?.enabled && !pgpEncrypt && (trackChoice ?? tracking.byDefault);
   const [keyCheck, setKeyCheck] = useState<PgpRecipientCheck | null>(null);
   const [checkingKeys, setCheckingKeys] = useState(false);
   const [status, setStatus] = useState<string>("");
@@ -210,8 +218,8 @@ function ComposerForm({ spec, accounts, start, onClose, onSend, onDraftSaved, sa
   const fileInput = useRef<HTMLInputElement>(null);
 
   // Lo último de todo, para los temporizadores y el desmontaje (al desmontar, editor.current ya es null).
-  const latest = useRef({ account, to, cc, bcc, subject, files, pgpSign, pgpEncrypt });
-  latest.current = { account, to, cc, bcc, subject, files, pgpSign, pgpEncrypt };
+  const latest = useRef({ account, to, cc, bcc, subject, files, pgpSign, pgpEncrypt, track });
+  latest.current = { account, to, cc, bcc, subject, files, pgpSign, pgpEncrypt, track };
   const latestHtml = useRef(start.html);
   const draft = useRef(start.replaces ?? null);
   const dirty = useRef(false);
@@ -237,6 +245,7 @@ function ComposerForm({ spec, accounts, start, onClose, onSend, onDraftSaved, sa
       attachments: l.files.flatMap((f) => (f.ref ? [f.ref] : [])),
       ...(draft.current ? { replaces: draft.current } : {}),
       ...(l.pgpSign || l.pgpEncrypt ? { pgp: { sign: l.pgpSign, encrypt: l.pgpEncrypt } } : {}),
+      ...(l.track ? { track: true } : {}),
     };
   }, [start]);
 
@@ -485,6 +494,7 @@ function ComposerForm({ spec, accounts, start, onClose, onSend, onDraftSaved, sa
         replaces: draft.current ?? undefined,
         pgp: pgpInfo,
         pgpChoice: { sign: l.pgpSign, encrypt: l.pgpEncrypt },
+        trackChoice,
       },
     };
     onSend(body, snapshot, at);
@@ -575,6 +585,19 @@ function ComposerForm({ spec, accounts, start, onClose, onSend, onDraftSaved, sa
           <Icon name={pgpEncrypt ? "lock" : "lockOpen"} />
           <span>Cifrar</span>
         </button>
+        {tracking?.enabled && (
+          <button
+            type="button"
+            className={`tool ${track ? "on pgp-active" : ""}`}
+            aria-pressed={track}
+            disabled={pgpEncrypt}
+            title={pgpEncrypt ? "Un correo cifrado no lleva seguimiento" : track ? "Sabrás si lo abren" : "Saber si abren este correo"}
+            onClick={() => setTrackChoice(!track)}
+          >
+            <Icon name="eye" />
+            <span>Seguir</span>
+          </button>
+        )}
         <button className="tool" onClick={() => void discard()}>
           <Icon name="trash" />
           <span>Descartar</span>

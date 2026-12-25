@@ -57,6 +57,7 @@ export function accountLabel(a: { address: string; name?: string }): string {
 export function title(route: Route, accounts: MailboxAccount[]): string {
   const account = accounts.find((a) => a.id === route.account);
   if (route.page === "scheduled") return "Programados";
+  if (route.page === "tracking") return "Seguimiento";
   if (route.q) return "Resultados de la búsqueda";
   if (route.label) return route.label;
   if (route.folder) {

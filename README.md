@@ -77,6 +77,7 @@
 - **Borradores en el servidor**: se guardan solos mientras escribes y aparecen también en Outlook.
 - **Unos segundos para arrepentirte**: el envío espera 10 segundos (configurable) y se puede deshacer.
 - **Programar el envío** para otro día y hora: lo manda el servidor, aunque tengas la app cerrada.
+- **Saber si lo abren** (opcional): seguimiento de aperturas por correo, desactivado de fábrica, y un panel con lo que envías, lo que te responden y cuándo te leen.
 - **Autocompletar direcciones** con la gente con la que ya te escribes.
 - **OpenPGP opcional**: firmar, cifrar, verificar y descifrar, con búsqueda de claves por WKD y keys.openpgp.org.
 
@@ -243,6 +244,61 @@ Solo si usas [twb](https://github.com/SantiagoSchez/tmux-web-bridge) 1.51 o post
 4. [Añade el MCP](#desde-claude-code) en cada máquina de twb donde vayas a lanzar tareas: twb solo recibe la dirección del correo, y el agente lo lee con el MCP.
 5. Si quieres, crea tus botones en Ajustes › twb.
 
+### Seguimiento de aperturas (opcional)
+
+Los correos que envíes con «Seguir» llevan al final una imagen invisible. Al abrirlos, el programa del destinatario la pide a tu servidor. Para eso hace falta una dirección que se vea desde internet, pero **no hay que publicar la app**: la imagen sale por un puerto aparte, el 8081, que responde siempre esa misma imagen y no da acceso a nada más.
+
+1. En `.env`, pon la dirección pública de la imagen y ejecuta `docker compose up -d`:
+
+   ```bash
+   MAIL_TRACKING_URL=https://px.example.com
+   ```
+
+2. Haz que esa dirección llegue a `127.0.0.1:8081`, de una de estas formas.
+3. En Ajustes › Seguimiento, pulsa «Probar», mejor desde fuera de tu red. Ahí también se activa en todos los correos nuevos.
+
+<details>
+<summary>Con un túnel de Cloudflare, sin abrir puertos</summary>
+
+En el panel de Cloudflare, en tu túnel, añade un nombre público (`px.example.com`) con el servicio `http://127.0.0.1:8081`. Si lo configuras con un fichero, es una regla más, antes de la última:
+
+```yaml
+ingress:
+  - hostname: px.example.com
+    service: http://127.0.0.1:8081
+  - service: http_status:404
+```
+
+No le pongas delante Cloudflare Access ni un desafío para bots: quien pide la imagen es el programa del destinatario. Si `cloudflared` corre en otra máquina, pon en `MAIL_TRACKING_BIND` la dirección de tu servidor en la que tiene que escuchar.
+
+</details>
+
+<details>
+<summary>Con Tailscale Funnel, sin dominio propio ni abrir puertos</summary>
+
+```bash
+tailscale funnel --bg --https=8443 http://127.0.0.1:8081
+```
+
+La dirección es la de esa máquina en tu tailnet, con el puerto: `MAIL_TRACKING_URL=https://maquina.tu-tailnet.ts.net:8443`. Ese nombre lo podrán ver los destinatarios.
+
+</details>
+
+<details>
+<summary>Con Caddy o nginx, si tu servidor ya se ve desde internet</summary>
+
+```caddyfile
+px.example.com {
+    reverse_proxy 127.0.0.1:8081
+}
+```
+
+En nginx, un `server` como el de la app con `proxy_pass http://127.0.0.1:8081;` y sin guardar en caché.
+
+</details>
+
+Las aperturas son orientativas. Muchos programas no cargan las imágenes; Apple Mail puede cargarlas sin que nadie abra el correo, y se marcan como «Sin confirmar»; y con varios destinatarios no se sabe cuál lo abrió. Se guarda la hora y el tipo de programa, nunca la IP. El destinatario no recibe ningún aviso: según dónde esté y para qué lo uses, puede que tengas que informarle o pedirle permiso.
+
 ### Actualizar y hacer copias
 
 Cada versión se publica como [release](https://github.com/SantiagoSchez/carta/releases). Una vez al día, el servidor consulta la última en GitHub (solo hace esa petición, no envía ningún dato) y, si es más nueva que la suya, la app lo avisa con una franja arriba. Al cerrarla, no vuelve hasta la siguiente versión. Se desactiva en Ajustes › Acerca de. Si tu servidor filtra las salidas, necesita llegar a `api.github.com`.
@@ -254,7 +310,7 @@ git fetch --tags && git checkout vX.Y.Z
 docker compose up -d --build
 ```
 
-Solo hace falta copiar el volumen `carta_data`: cuentas, firmas, claves PGP, preferencias, secretos y los correos programados que aún no han salido. La copia contiene contraseñas, así que guárdala cifrada. El otro volumen, `carta_cache`, se vuelve a bajar solo.
+Solo hace falta copiar el volumen `carta_data`: cuentas, firmas, claves PGP, preferencias, secretos, el seguimiento y los correos programados que aún no han salido. La copia contiene contraseñas, así que guárdala cifrada. El otro volumen, `carta_cache`, se vuelve a bajar solo.
 
 <details>
 <summary>Variables de entorno</summary>
@@ -269,6 +325,8 @@ Con Docker se ponen en `.env`. Las carpetas y el puerto interno ya los fija la i
 | `MAIL_PORT` | Puerto en tu servidor (solo con Docker) | `8080` |
 | `MAIL_BIND` | Dirección de tu servidor en la que escucha (solo con Docker) | `127.0.0.1` |
 | `MAIL_DATA_VOLUME`, `MAIL_CACHE_VOLUME` | Carpetas del servidor en lugar de los volúmenes (solo con Docker) | `data`, `cache` |
+| `MAIL_TRACKING_URL` | Dirección pública de la imagen de seguimiento; sin ella, no hay seguimiento | Ninguna |
+| `MAIL_TRACKING_PORT`, `MAIL_TRACKING_BIND` | Puerto y dirección de tu servidor para esa imagen (sin Docker, la dirección es `MAIL_TRACKING_HOST`) | `8081`, `127.0.0.1` |
 | `MAIL_TWB_URL` | Dirección de tu twb, si lo usas | Ninguna |
 | `MAIL_DATA_DIR` | Lo que no se puede reconstruir | `~/.local/share/carta` |
 | `MAIL_CACHE_DIR` | Lo que se puede volver a bajar | `cache/`, dentro del anterior |
@@ -333,7 +391,7 @@ Las dos mueven la rama `deploy`, que es la que puede seguir un servidor que se d
 
 ## Seguridad
 
-- **Pensado para no exponerse a internet**: se llega por la tailnet o la LAN. Fuera de casa, el móvil necesita Tailscale.
+- **Pensado para no exponerse a internet**: se llega por la tailnet o la LAN. Fuera de casa, el móvil necesita Tailscale. Lo único que se puede publicar, si activas el seguimiento, es el puerto de su imagen.
 - **Login propio** aun así: sesiones de 90 días con cookie `HttpOnly`, `Secure` y `SameSite=Strict`, y bloqueo de 15 minutos tras 5 intentos fallidos.
 - **Tokens separados**: el del MCP no abre la API ni el envío, y el de administración no abre el MCP.
 - **Los secretos** de las cuentas viven en `secrets.json`, con permisos `0600`, y no vuelven al navegador. Ninguno va en el repositorio.

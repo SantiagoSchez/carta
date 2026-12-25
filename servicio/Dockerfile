@@ -16,7 +16,9 @@ ENV NODE_ENV=production \
     MAIL_DATA_DIR=/data \
     MAIL_CACHE_DIR=/cache \
     MAIL_HTTP_HOST=0.0.0.0 \
-    MAIL_HTTP_PORT=8080
+    MAIL_HTTP_PORT=8080 \
+    MAIL_TRACKING_HOST=0.0.0.0 \
+    MAIL_TRACKING_PORT=8081
 WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
@@ -25,6 +27,6 @@ COPY package.json ./
 # Un volumen de Docker nuevo hereda el dueño de la carpeta: sin esto sería de root y el servicio no podría escribir.
 RUN mkdir -p /data /cache && chown node:node /data /cache
 USER node
-EXPOSE 8080
+EXPOSE 8080 8081
 HEALTHCHECK --interval=30s --timeout=5s CMD node -e "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
 CMD ["node", "dist/cli.js", "serve"]

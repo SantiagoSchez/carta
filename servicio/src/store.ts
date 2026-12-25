@@ -234,6 +234,7 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS messages_by_date ON messages (date DESC);
 CREATE INDEX IF NOT EXISTS messages_by_folder ON messages (account, folder, date DESC);
 CREATE INDEX IF NOT EXISTS messages_by_message_id ON messages (account, message_id);
+CREATE INDEX IF NOT EXISTS messages_by_reply ON messages (account, in_reply_to);
 CREATE INDEX IF NOT EXISTS messages_by_thread ON messages (account, thread_id);
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
   subject, sender, recipients, body,
@@ -924,6 +925,23 @@ export class Store {
       .prepare("SELECT account, folder, uid_validity, uid FROM messages WHERE account = ? AND message_id = ? AND draft = 0 ORDER BY date DESC LIMIT 1")
       .get(account, messageId) as { account: string; folder: string; uid_validity: string; uid: number } | undefined;
     return r ? encodeId({ account: r.account, folder: r.folder, uidValidity: r.uid_validity, uid: r.uid }) : null;
+  }
+
+  /** Los correos enviados que hay en la copia, y si alguien que no soy yo ha respondido a cada uno. */
+  sent(me: string[]): { account: string; messageId: string; at: number; replied: boolean }[] {
+    const rows = this.db
+      .prepare(
+        `WITH mine(address) AS (SELECT lower(value) FROM json_each(?))
+         SELECT m.account, m.message_id AS messageId, MIN(m.date) AS at,
+                EXISTS (SELECT 1 FROM messages r WHERE r.in_reply_to = m.message_id AND r.account = m.account AND r.draft = 0
+                          AND lower(json_extract(r.from_json, '$.address')) NOT IN (SELECT address FROM mine)) AS replied
+           FROM messages m JOIN folders f ON f.account = m.account AND f.path = m.folder
+          WHERE m.message_id IS NOT NULL AND m.draft = 0 AND m.reaction IS NULL
+            AND (f.special_use = '\\Sent' OR (f.special_use = '\\All' AND EXISTS (SELECT 1 FROM json_each(m.labels) WHERE value = '\\Sent')))
+          GROUP BY m.account, m.message_id ORDER BY at`,
+      )
+      .all(JSON.stringify(me)) as { account: string; messageId: string; at: number; replied: number }[];
+    return rows.map((r) => ({ ...r, replied: !!r.replied }));
   }
 
   /**

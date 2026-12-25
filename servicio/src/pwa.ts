@@ -35,6 +35,9 @@
 //   POST   /api/compose/draft                {…lo del editor}  guarda el borrador en el servidor (sustituye al anterior)
 //   POST   /api/compose/send                 {…lo del editor}  envía por SMTP (ver outgoing.ts)
 //   POST   /api/compose/discard              {account, replaces}  descarta: borra el borrador guardado
+//   GET    /api/tracking                     lo enviado (cuándo y si se ha respondido) y los correos con seguimiento y sus aperturas
+//   PUT    /api/tracking                     {byDefault}  si los correos nuevos llevan seguimiento
+//   POST   /api/tracking/test                una imagen de prueba → {id, url}; GET /api/tracking/test/:id dice si ha llegado → {seen}
 //   GET    /api/scheduled                    los correos programados, por hora → {items}
 //   POST   /api/scheduled                    {…lo del editor, at}  lo programa y quita su borrador (at: fecha ISO; ver scheduled.ts)
 //   PUT    /api/scheduled/:id                {at}  le cambia la hora
@@ -75,6 +78,7 @@ import type { Contact } from "./store.js";
 import { createFolder, deleteFolder, isDestination } from "./folders.js";
 import { viewKey } from "./viewkeys.js";
 import type { Scheduled } from "./scheduled.js";
+import type { Tracking } from "./tracking.js";
 import { attachmentHeaders, boolField, field, HttpError, readJson, send } from "./web.js";
 import { actionTask, mailOrigin, parseActions, TaskBody, Twb } from "./twb.js";
 import { z } from "zod";
@@ -84,6 +88,8 @@ export interface PwaContext extends Context {
   syncer: Syncer;
   prefs: Prefs;
   scheduled: Scheduled;
+  /** Solo si está configurado (MAIL_TRACKING_URL). */
+  tracking?: Tracking;
 }
 
 export const PALETTE = ["red", "purple", "yellow", "blue", "green", "teal"] as const;
@@ -124,7 +130,8 @@ function full(ctx: PwaContext, msg: StoredMessage) {
     cc: msg.cc,
     messageId: msg.messageId,
     text: msg.bodyText,
-    html: msg.bodyHtml,
+    // Sin las imágenes de seguimiento propias: ver lo que envié, o a quien me cita, no es que lo hayan abierto.
+    html: msg.bodyHtml && ctx.tracking ? ctx.tracking.strip(msg.bodyHtml) : msg.bodyHtml,
     attachments: msg.attachments,
     inline: msg.inline,
     remoteImages: remote.allowed,
@@ -643,6 +650,24 @@ function mailboxes(ctx: PwaContext) {
     })),
     sync: ctx.syncer.statuses(),
     scheduled: ctx.scheduled.counts(),
+    tracking: { enabled: !!ctx.tracking, byDefault: ctx.prefs.trackByDefault() },
+  };
+}
+
+function trackingReport(ctx: PwaContext, tracking: Tracking) {
+  const ids = new Set(ctx.settings.accounts.map((a) => a.id));
+  const own = ctx.settings.accounts.map((a) => a.address);
+  const sent = ctx.store.sent(own).filter((m) => ids.has(m.account));
+  const replied = new Set(sent.filter((m) => m.replied).map((m) => m.messageId));
+  return {
+    enabled: true,
+    url: tracking.url,
+    byDefault: ctx.prefs.trackByDefault(),
+    sent: sent.map(({ account, at, replied }) => ({ account, at, replied })),
+    mails: tracking
+      .list()
+      .filter((m) => ids.has(m.account))
+      .map(({ messageId, ...m }) => ({ ...m, id: ctx.store.byMessageId(m.account, messageId), replied: replied.has(messageId) })),
   };
 }
 
@@ -659,6 +684,7 @@ const OutgoingBody = z.object({
   attachments: z.array(z.union([z.object({ upload: z.string() }), z.object({ message: z.string(), part: z.string() })])).default([]),
   replaces: z.object({ id: z.string().nullish(), messageId: z.string().nullish() }).optional(),
   pgp: z.object({ sign: z.boolean().optional(), encrypt: z.boolean().optional() }).optional(),
+  track: z.boolean().optional(),
 });
 
 function outgoing(body: unknown): Outgoing {
@@ -844,6 +870,20 @@ export async function handlePwa(ctx: PwaContext, req: IncomingMessage, res: Serv
       const r = await sendFromPwa(ctx, outgoing(await readJson(req)), smtpTransport(ctx));
       return ok({ ok: r.ok, messageId: r.messageId });
     }
+    return false;
+  }
+  if (resource === "tracking") {
+    if (!ctx.tracking) {
+      if (!id && method === "GET") return ok({ enabled: false });
+      throw new HttpError(409, "El seguimiento no está configurado: falta MAIL_TRACKING_URL");
+    }
+    if (!id && method === "GET") return ok(trackingReport(ctx, ctx.tracking));
+    if (!id && method === "PUT") {
+      ctx.prefs.setTrackByDefault(boolField(await readJson(req, 10_000), "byDefault"));
+      return ok({ ok: true });
+    }
+    if (id === "test" && !sub && method === "POST") return ok(ctx.tracking.startTest());
+    if (id === "test" && sub && method === "GET") return ok({ seen: ctx.tracking.tested(sub) });
     return false;
   }
   if (resource === "scheduled") {

@@ -2,13 +2,14 @@
 //   /?view=inbox&account=uni&folder=…&label=…&q=…&m=<id>     buzones y correo abierto
 //   …&c=new|reply:<id>|replyall:<id>|forward:<id>|draft:<id>     escribiendo (c), en lugar del lector
 //   /programados                                               los correos programados
+//   /seguimiento                                               el panel de seguimiento
 //   /ajustes?tab=cuentas                                       ajustes
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { View } from "./api";
 
 export interface Route {
-  page: "mail" | "settings" | "scheduled";
+  page: "mail" | "settings" | "scheduled" | "tracking";
   view?: View;
   account?: string;
   folder?: string;
@@ -28,6 +29,7 @@ function parse(url = location.pathname + location.search): Route {
   const get = (k: string) => p.get(k) ?? undefined;
   if (path.startsWith("/ajustes")) return { page: "settings", tab: get("tab") };
   if (path.startsWith("/programados")) return { page: "scheduled" };
+  if (path.startsWith("/seguimiento")) return { page: "tracking" };
   const route: Route = { page: "mail", view: get("view") as View | undefined, account: get("account"), folder: get("folder"), label: get("label"), q: get("q"), m: get("m"), scope: get("scope"), c: get("c") };
   if (!route.view && !route.folder && !route.label) route.view = "inbox";
   return route;
@@ -38,7 +40,7 @@ export function href(r: Route): string {
   const { page, ...rest } = r;
   for (const [k, v] of Object.entries(rest)) if (v) p.set(k, v);
   const qs = p.toString();
-  return `${page === "settings" ? "/ajustes" : page === "scheduled" ? "/programados" : "/"}${qs ? `?${qs}` : ""}`;
+  return `${{ mail: "/", settings: "/ajustes", scheduled: "/programados", tracking: "/seguimiento" }[page]}${qs ? `?${qs}` : ""}`;
 }
 
 // El menú lateral y el botón de atrás. En el móvil, bajo la lista de correos hay siempre otra entrada del historial:

@@ -78,6 +78,8 @@ export interface Outgoing {
   replaces?: { id?: string | null; messageId?: string | null };
   /** Firma y/o cifrado OpenPGP (PGP/MIME) al enviar. */
   pgp?: { sign?: boolean; encrypt?: boolean };
+  /** Con seguimiento de aperturas, si está configurado (tracking.ts). */
+  track?: boolean;
 }
 
 export interface ComposeStart {
@@ -478,14 +480,16 @@ interface Built {
   bcc: { name: string; address: string }[];
 }
 
-async function build(ctx: PwaContext, account: Account, input: Outgoing, keepBcc: boolean, needRecipients = true, quotedPrintable = false): Promise<Built> {
+async function build(ctx: PwaContext, account: Account, input: Outgoing, keepBcc: boolean, needRecipients = true, quotedPrintable = false, pixel = ""): Promise<Built> {
   const to = parseAddresses(input.to, "Para", needRecipients);
   const cc = parseAddresses(input.cc, "CC", needRecipients);
   const bcc = parseAddresses(input.bcc, "CCO", needRecipients);
   const domain = account.address.split("@")[1] ?? "localhost";
   const messageId = `<${randomUUID()}@${domain}>`;
 
-  const { html, inline } = await embedBodyImages(cleanHtml(input.html), domain, (w) => fetchParts(ctx, w));
+  // Lo citado puede llevar la imagen de seguimiento de un correo propio anterior.
+  const own = ctx.tracking ? ctx.tracking.strip(input.html) : input.html;
+  const { html, inline } = await embedBodyImages(cleanHtml(own), domain, (w) => fetchParts(ctx, w));
   const attachments: Mail.Attachment[] = [...inline];
   const fromMessages = input.attachments.filter((a): a is { message: string; part: string } => "message" in a);
   const fetched = fromMessages.length ? await fetchParts(ctx, fromMessages) : new Map<string, FetchedPart>();
@@ -513,7 +517,7 @@ async function build(ctx: PwaContext, account: Account, input: Outgoing, keepBcc
     subject: input.subject,
     messageId,
     date: new Date(),
-    html: `<html><head><meta charset="utf-8"></head><body>${html}</body></html>`,
+    html: `<html><head><meta charset="utf-8"></head><body>${html}${pixel}</body></html>`,
     text: convert(html, { wordwrap: 78, selectors: [{ selector: "img", format: "skip" }] }),
     ...(quotedPrintable ? { textEncoding: "quoted-printable" as const } : {}),
     attachments,
@@ -811,7 +815,9 @@ export async function sendFromPwa(ctx: PwaContext, input: Outgoing, transport: T
   const wantEncrypt = !!input.pgp?.encrypt;
   const wantPgp = wantSign || wantEncrypt;
 
-  const built = await build(ctx, account, input, false, true, wantPgp);
+  // Cifrado no lleva seguimiento: quien cifra no quiere que nadie más sepa del correo.
+  const pixel = input.track && !wantEncrypt ? ctx.tracking?.pixel() : undefined;
+  const built = await build(ctx, account, input, false, true, wantPgp, pixel?.html);
   let smtpRaw = built.raw;
   let copyRaw: Buffer | null = null;
 
@@ -847,9 +853,13 @@ export async function sendFromPwa(ctx: PwaContext, input: Outgoing, transport: T
     copyRaw = await build(ctx, account, input, true).then((c) => withMessageId(c.raw, built.messageId));
   }
 
+  // Apuntado antes de enviar: puede abrirse antes de que el servidor SMTP conteste.
+  if (pixel) ctx.tracking!.register({ code: pixel.code, account: account.id, messageId: built.messageId, subject: input.subject, to: [...built.to, ...built.cc, ...built.bcc].map(fmt) });
   try {
     await (await transport(account)).sendMail({ envelope: built.envelope, raw: smtpRaw });
+    if (pixel) ctx.tracking!.sent(pixel.code);
   } catch (err) {
+    if (pixel) ctx.tracking!.forget(pixel.code);
     const e = err as { response?: string; message?: string };
     throw new HttpError(502, `No se ha enviado: ${e.response ?? e.message ?? String(err)}`);
   }
@@ -900,6 +910,7 @@ export async function sendDraftFromPwa(
     thread: { inReplyTo: msg.inReplyTo, references: msg.references },
     replaces: { id: effectiveId, messageId: msg.messageId },
     ...(own?.signByDefault ? { pgp: { sign: true } } : {}),
+    track: ctx.prefs.trackByDefault(),
   };
 
   return sendFromPwa(ctx, input, transport, after);

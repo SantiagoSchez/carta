@@ -176,6 +176,7 @@ export function Sidebar({ data, version, route, go, onSync, onClose, onCompose, 
                   warn={scheduled?.failed ? (scheduled.failed === 1 ? "1 correo no ha salido" : `${scheduled.failed} correos no han salido`) : undefined}
                 />
               )}
+              {data?.tracking.enabled && <NavItem to={{ page: "tracking" }} go={go} active={route.page === "tracking"} icon="chart" label="Seguimiento" />}
             </ul>
           )}
         </section>
