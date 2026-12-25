@@ -4,6 +4,8 @@ De la versión más reciente a la más antigua. Las versiones siguen [SemVer](ht
 
 ## Sin publicar
 
+## 1.1.0 - 2026-12-25
+
 ### Añadido
 
 - Los borradores, las carpetas y las etiquetas llevan un número: los correos sin leer, en negrita, o, si no queda ninguno, cuántos hay. Las bandejas de entrada, solo los que están sin leer. Cuentan los que hay en Carta: los de los últimos 90 días y los más antiguos que hayas cargado.
