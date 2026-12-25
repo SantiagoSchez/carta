@@ -13,20 +13,21 @@ De la versión más reciente a la más antigua. Las versiones siguen [SemVer](ht
 - Cargar correos de hace más de 90 días: al final de cada bandeja, carpeta o etiqueta, un botón trae la siguiente tanda del servidor, y se queda en Carta. Lo que ya está en Carta se va cargando solo al bajar por la lista.
 - Atajos de teclado como los de Gmail para escribir, responder, reenviar, eliminar, archivar, mover y enviar. Se cambian en Ajustes › Atajos. También funcionan después de pulsar dentro de un correo.
 - Programar el envío de un correo para un día y una hora, con la flecha junto a «Enviar». Lo envía el servidor aunque la app esté cerrada. En «Programados», en la barra lateral, se ven los que están por salir, y se pueden editar, cambiar de hora, enviar ya o eliminar. Si uno no sale, ahí se dice por qué.
-- Saber si abren tus correos: con «Saber si lo abren», en el menú ⋯ del editor, o en todos si se activa en Ajustes › Seguimiento. El panel «Seguimiento» enseña cuántos envías, cuántos se responden y se abren, a qué horas, y el detalle de cada uno. Es opcional y necesita una dirección pública para la imagen: se explica en el README.
-- Insertar imágenes en el texto con el botón «Imagen», además de pegarlas o arrastrarlas. Las fotos grandes se reducen. Lo que se suelta fuera del texto se adjunta.
+- Saber si abren tus correos: con «Saber si lo abren», en «Más», en el editor, o en todos si se activa en Ajustes › Seguimiento. El panel «Seguimiento» enseña cuántos envías, cuántos se responden y se abren, a qué horas, y el detalle de cada uno. Es opcional y necesita una dirección pública para la imagen: se explica en el README.
+- Insertar imágenes en el texto con el botón «Imagen», además de pegarlas o arrastrarlas. Las fotos grandes se reducen. Al pulsar una imagen salen unos tiradores para cambiar su tamaño y botones para alinearla. Lo que se suelta fuera del texto se adjunta.
 - En el móvil, el botón de atrás abre el menú lateral desde la lista de correos. Pulsado otra vez, sale de la app.
 - Los adjuntos se pueden abrir mientras se escribe: los PDF, las imágenes y los textos, en otra pestaña; los demás se descargan.
 - Las reacciones con emojis que llegan por correo desde Gmail y Outlook salen bajo el correo al que responden, con quién las puso, y no como correos sueltos del hilo. Al pulsarlas se ve el correo original. Las que se ponen entre buzones de Microsoft 365 no se ven: no llegan por IMAP.
 
 ### Cambiado
 
-- La barra del editor, en una fila: «Enviar», con la programación en su flecha, y un menú con firmar, cifrar, saber si lo abren y descartar. Lo que está activado se ve bajo el asunto. Adjuntar, insertar imágenes y el formato quedan junto al texto; en el móvil, el formato se abre con un botón.
+- La barra del editor, en una fila: «Enviar», con la programación en su flecha, y «Más», con firmar, cifrar, saber si lo abren y descartar. Lo que está activado se ve bajo el asunto. Adjuntar, insertar imágenes y el formato quedan junto al texto; en el móvil, el formato se abre con un botón.
 - En el tema oscuro, los correos ya no salen sobre un fondo blanco, ni al leerlos ni al escribirlos. El texto que no se leería se aclara, y los fondos de color de los boletines se respetan. Solo cambia cómo se ven: lo que se envía y lo que se imprime queda igual.
 - Un correo se guarda en Borradores en cuanto se empieza a escribir, y también al salir de la app, sin esperar a que se deje de teclear.
 
 ### Corregido
 
+- La cuenta desde la que se envía se puede cambiar también cuando el correo ya se ha guardado en Borradores: el borrador pasa a la otra cuenta. Las respuestas siguen saliendo de la cuenta que recibió el correo.
 - Seguridad: un correo preparado a propósito podía bloquear Carta durante minutos al recibirlo, responderlo o reenviarlo. También podía dejar una carpeta sin recibir más correos.
 - El texto de los correos deja siempre un margen con los bordes de la pantalla, aunque el correo pida lo contrario. En el móvil se notaba más.
 - Al recargar la app varias veces seguidas o tenerla abierta en muchas pestañas, ya no se queda sin cargar las cuentas.

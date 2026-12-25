@@ -75,7 +75,7 @@ export interface Outgoing {
   thread?: { inReplyTo: string | null; references: string | null };
   attachments: AttachmentRef[];
   /** El borrador que este sustituye: se borra al guardar el siguiente o al enviar. */
-  replaces?: { id?: string | null; messageId?: string | null };
+  replaces?: { id?: string | null; messageId?: string | null; account?: string };
   /** Firma y/o cifrado OpenPGP (PGP/MIME) al enviar. */
   pgp?: { sign?: boolean; encrypt?: boolean };
   /** Con seguimiento de aperturas, si está configurado (tracking.ts). */
@@ -547,13 +547,26 @@ async function findByMessageId(client: ImapFlow, messageId: string, days: number
   return found;
 }
 
+/** La cuenta en la que está ese borrador: no es la del correo si se ha cambiado «De» después de guardarlo. */
+export function draftOwner(ctx: Pick<PwaContext, "settings">, account: Account, replaces: Outgoing["replaces"]): Account {
+  let id = replaces?.account;
+  try {
+    if (replaces?.id) id = decodeId(replaces.id).account;
+  } catch {
+    // Un id que no vale: queda la que diga el editor.
+  }
+  return ctx.settings.accounts.find((a) => a.id === id) ?? account;
+}
+
 /**
  * Borra un borrador del servidor IMAP y de la copia local.
  * En Gmail, expungar en [Gmail]/Todos (\All) no borra nada: hay que borrar el mismo correo (por X-GM-MSGID /
  * emailId o Message-ID) dentro de [Gmail]/Borradores (\Drafts) o moverlo a la papelera.
  */
-export async function deleteDraftOnServer(ctx: PwaContext, account: Account, replaces: Outgoing["replaces"]): Promise<boolean> {
+export async function deleteDraftOnServer(ctx: PwaContext, from: Account, replaces: Outgoing["replaces"]): Promise<boolean> {
   if (!replaces?.id && !replaces?.messageId) return false;
+  const account = draftOwner(ctx, from, replaces);
+  if (account.id !== from.id) ctx.syncer.syncSoon(account.id, 2_000);
   let deleted = false;
   await withImap(account, ctx.secrets, async (client) => {
     let draftsFolder: string | null = null;
@@ -763,6 +776,7 @@ export async function saveDraftFromPwa(
         ? {
             id: prevId && prevId !== saved.draftId ? prevId : null,
             messageId: input.replaces.messageId && normMsgId(input.replaces.messageId) !== normMsgId(draft.messageId) ? input.replaces.messageId : null,
+            ...(input.replaces.account ? { account: input.replaces.account } : {}),
           }
         : undefined;
     await removeOld(ctx, account, replaces);
@@ -865,12 +879,12 @@ export async function sendFromPwa(ctx: PwaContext, input: Outgoing, transport: T
   if (input.replaces?.id) {
     try {
       const rep = decodeId(resolveReplacedDraftId(input.replaces.id));
-      if (rep.account === account.id) ctx.store.delete(rep.account, rep.folder, [rep.uid]);
+      ctx.store.delete(rep.account, rep.folder, [rep.uid]);
     } catch {
       // Si el id no es válido, se intenta por Message-ID abajo y en afterSend.
     }
   }
-  if (input.replaces?.messageId) ctx.store.deleteDraftByMessageId(account.id, input.replaces.messageId);
+  if (input.replaces?.messageId) ctx.store.deleteDraftByMessageId(draftOwner(ctx, account, input.replaces).id, input.replaces.messageId);
   const done = after(ctx, account, input, built.messageId, copyRaw).catch((err: unknown) => console.error(`Tras enviar ${built.messageId}: ${(err as Error).message}`));
   return { ok: true, messageId: built.messageId, done };
 }

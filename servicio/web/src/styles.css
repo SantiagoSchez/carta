@@ -3089,6 +3089,99 @@ label,
   color-scheme: light;
 }
 
+.editor-wrap {
+  position: relative;
+  min-width: 0;
+}
+
+.image-tools {
+  position: absolute;
+  outline: 2px solid var(--accent);
+  pointer-events: none;
+}
+
+.image-tools > * {
+  pointer-events: auto;
+}
+
+/* El punto es pequeño, pero se coge desde más lejos. */
+.image-handle {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  margin: -1.125rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  touch-action: none;
+}
+
+.image-handle::before {
+  content: "";
+  width: 0.8rem;
+  height: 0.8rem;
+  border: 2px solid var(--panel);
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.image-handle.nw {
+  top: 0;
+  left: 0;
+  cursor: nwse-resize;
+}
+
+.image-handle.ne {
+  top: 0;
+  right: 0;
+  cursor: nesw-resize;
+}
+
+.image-handle.sw {
+  bottom: 0;
+  left: 0;
+  cursor: nesw-resize;
+}
+
+.image-handle.se {
+  right: 0;
+  bottom: 0;
+  cursor: nwse-resize;
+}
+
+.image-bar {
+  position: absolute;
+  top: calc(100% + 0.9rem);
+  left: 50%;
+  display: flex;
+  gap: 0.15rem;
+  padding: 0.25rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.2);
+  translate: -50% 0;
+}
+
+/* Con una imagen pequeña junto al borde, que no se salga. */
+.image-bar.left {
+  left: 0;
+  translate: none;
+}
+
+.image-bar.right {
+  right: 0;
+  left: auto;
+  translate: none;
+}
+
+.image-bar .on {
+  background: var(--accent-tint);
+  color: var(--accent);
+}
+
 /* En oscuro, lo que se edita se invierte al pintarlo: los colores que se envían o se guardan son los de siempre. Las
    imágenes se invierten dos veces (Editor.tsx) y quedan como son. */
 :root[data-theme="dark"] :is(.editor-frame, .signature-rich) {
@@ -3168,6 +3261,16 @@ label,
   }
 
   /* Los menús, pegados al borde de la pantalla y no a su botón: si no, se salen por la izquierda. */
+  /* En dos líneas si hace falta: al lado va «Más». */
+  .compose-status {
+    white-space: normal;
+    line-height: 1.15;
+  }
+
+  .composer .reader-toolbar .menu-anchor > .tool {
+    padding: 0.55rem 0.4rem;
+  }
+
   .composer .menu-anchor {
     position: static;
   }

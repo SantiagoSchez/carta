@@ -42,7 +42,7 @@ export interface ComposeStart {
   replyTo?: string;
   forwardOf?: string;
   thread?: { inReplyTo: string | null; references: string | null };
-  replaces?: { id: string | null; messageId: string | null };
+  replaces?: { id: string | null; messageId: string | null; account?: string };
   /** Imágenes de las firmas enlazadas por URL: el editor las deja cargar (y nada más de fuera). */
   signatureImages?: string[];
   /** Estado PGP de la cuenta. */
@@ -64,7 +64,7 @@ export interface Outgoing {
   forwardOf?: string;
   thread?: { inReplyTo: string | null; references: string | null };
   attachments: AttachmentRef[];
-  replaces?: { id: string | null; messageId: string | null };
+  replaces?: { id: string | null; messageId: string | null; account?: string };
   pgp?: { sign?: boolean; encrypt?: boolean };
   track?: boolean;
 }
@@ -290,10 +290,10 @@ function ComposerForm({ spec, accounts, tracking, start, onClose, onSend, onDraf
         ...(snap.pgpSign || snap.pgpEncrypt ? { pgp: { sign: snap.pgpSign, encrypt: snap.pgpEncrypt } } : {}),
       };
       const job = api<{ draftId: string | null; messageId: string }>("/api/compose/draft", { method: "POST", body }).then((r) => {
-        draft.current = { id: r.draftId, messageId: r.messageId };
+        draft.current = { id: r.draftId, messageId: r.messageId, account: snap.account };
         if (changes.current === seq) dirty.current = false;
         if (!unmounted.current) {
-          setStatus(`Guardado a las ${new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}`);
+          setStatus(`Guardado ${new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}`);
           if (r.draftId && !closed.current) onDraftSaved?.(r.draftId);
         }
       });
@@ -562,6 +562,8 @@ function ComposerForm({ spec, accounts, tracking, start, onClose, onSend, onDraf
     </button>
   );
   const acc = accounts.find((a) => a.id === account);
+  // Lo que responde a otro correo sale de la cuenta que lo recibió, también si se retoma desde Borradores.
+  const canChangeAccount = accounts.length > 1 && (mode === "new" || (mode === "draft" && !start.replyTo && !start.thread?.inReplyTo));
 
   return (
     <section
@@ -587,7 +589,7 @@ function ComposerForm({ spec, accounts, tracking, start, onClose, onSend, onDraf
         <span className="compose-status" role="status">
           {pgpEncrypt ? "Cifrado: sin borrador" : status}
         </span>
-        <MenuButton label="Opciones del correo" icon="more" className="icon-button">
+        <MenuButton label="Más opciones del correo" text="Más" icon="more" className="tool">
           <MenuItem icon="shield" checked={pgpSign} disabled={!pgpInfo.available} note={pgpInfo.available ? undefined : "Configura tu clave en Ajustes › PGP"} onClick={() => setPgpSign(!pgpSign)}>
             Firmar con PGP
           </MenuItem>
@@ -642,7 +644,7 @@ function ComposerForm({ spec, accounts, tracking, start, onClose, onSend, onDraf
         <div className="composer-fields" style={{ "--acc": accountColor(acc?.color) } as React.CSSProperties}>
           <div className="compose-from">
             <span className="field-label">De</span>
-            {mode === "new" && accounts.length > 1 ? (
+            {canChangeAccount ? (
               <select value={account} onChange={(e) => void changeAccount(e.target.value)} aria-label="Cuenta desde la que se envía">
                 {accounts.map((a) => (
                   <option key={a.id} value={a.id}>

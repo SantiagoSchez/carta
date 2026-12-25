@@ -261,7 +261,7 @@ Hace falta una dirección que se vea desde internet, pero **no hay que publicar 
 
 3. Haz que esa dirección llegue a `127.0.0.1:8081` de una de las formas de abajo.
 4. Recarga Carta y pulsa «Probar» en Ajustes › Seguimiento.
-5. Envía un correo con «Saber si lo abren» (en el menú ⋯ del editor) a una cuenta tuya de otro servicio, espera más de 10 segundos y ábrelo allí: tiene que salir como «Abierto» en el panel.
+5. Envía un correo con «Saber si lo abren» (en «Más», en el editor) a una cuenta tuya de otro servicio, espera más de 10 segundos y ábrelo allí: tiene que salir como «Abierto» en el panel.
 
 <details>
 <summary>Con un túnel de Cloudflare, sin abrir puertos</summary>
@@ -335,7 +335,7 @@ Si el mismo proxy sirve también la app o algo privado, pon un `default_server` 
 
 #### Usarlo
 
-- **En un correo**: activa «Saber si lo abren» en el menú ⋯ del editor antes de enviarlo o programarlo. Viene desactivado; para que esté activado en todos los nuevos, márcalo en Ajustes › Seguimiento. Los correos cifrados con PGP no lo llevan.
+- **En un correo**: activa «Saber si lo abren» en «Más», en el editor, antes de enviarlo o programarlo. Viene desactivado; para que esté activado en todos los nuevos, márcalo en Ajustes › Seguimiento. Los correos cifrados con PGP no lo llevan.
 - **En el panel**: «Seguimiento», en la barra lateral, enseña cuántos correos envías, cuántos se responden y se abren, cuánto tardan y a qué horas. Se filtra por periodo y por cuenta. Al tocar un correo se ve cada apertura.
 
 | Estado | Qué significa |

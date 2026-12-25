@@ -682,7 +682,7 @@ const OutgoingBody = z.object({
   forwardOf: z.string().optional(),
   thread: z.object({ inReplyTo: z.string().nullable(), references: z.string().nullable() }).optional(),
   attachments: z.array(z.union([z.object({ upload: z.string() }), z.object({ message: z.string(), part: z.string() })])).default([]),
-  replaces: z.object({ id: z.string().nullish(), messageId: z.string().nullish() }).optional(),
+  replaces: z.object({ id: z.string().nullish(), messageId: z.string().nullish(), account: z.string().optional() }).optional(),
   pgp: z.object({ sign: z.boolean().optional(), encrypt: z.boolean().optional() }).optional(),
   track: z.boolean().optional(),
 });

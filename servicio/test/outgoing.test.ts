@@ -6,7 +6,7 @@ import { simpleParser } from "mailparser";
 import { describe, expect, it } from "vitest";
 import { Account } from "../src/config.js";
 import { encodeId } from "../src/messages.js";
-import { cleanHtml, composeStart, embedBodyImages, forwardSubject, parseAddresses, replyRecipients, saveDraftFromPwa, sendDraftFromPwa, sendFromPwa, type ImapRunner, type Transport } from "../src/outgoing.js";
+import { cleanHtml, composeStart, draftOwner, embedBodyImages, forwardSubject, parseAddresses, replyRecipients, saveDraftFromPwa, sendDraftFromPwa, sendFromPwa, type ImapRunner, type Transport } from "../src/outgoing.js";
 import { Pgp } from "../src/pgp.js";
 import { FileSecretStore } from "../src/secrets.js";
 import { Prefs } from "../src/prefs.js";
@@ -438,4 +438,13 @@ describe("enviar borrador sin editar", () => {
     await expect(sendDraftFromPwa(ctx, emptyId, transport, async () => undefined, async () => null)).rejects.toThrow("Falta a quién enviarlo");
     expect(sent).toHaveLength(0);
   });
+});
+
+it("el borrador sustituido se busca en la cuenta en la que se guardó, no en la elegida después", () => {
+  const [a, b] = ["a", "b"].map((id) => Account.parse({ id, address: `${id}@x.example`, fromName: id, imap: { host: "i.example" }, smtp: { host: "s.example" }, auth: { type: "password" } })) as [Account, Account];
+  const ctx = { settings: { accounts: [a, b] } } as unknown as PwaContext;
+  const id = encodeId({ account: "a", folder: "Drafts", uidValidity: "1", uid: 7 });
+  expect(draftOwner(ctx, b, { id })).toBe(a);
+  expect(draftOwner(ctx, b, { messageId: "<1@x>", account: "a" })).toBe(a);
+  for (const replaces of [undefined, { messageId: "<1@x>" }, { id: "no-vale" }, { messageId: "<1@x>", account: "borrada" }]) expect(draftOwner(ctx, b, replaces)).toBe(b);
 });

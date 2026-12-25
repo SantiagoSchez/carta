@@ -2,7 +2,8 @@
 // su propia CSP: los estilos del correo citado no tocan la app, y lo que se pegue no puede ejecutar nada. La página
 // lo maneja desde fuera (allow-same-origin): contentEditable, execCommand y los eventos de su documento.
 
-import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { ImageTools } from "./ImageTools";
 
 export interface EditorHandle {
   html(): string;
@@ -69,7 +70,7 @@ function shell(initial: string, font: Props["font"], images: string[]): string {
   const csp = `default-src 'none'; img-src ${location.origin} data: blob:${allowed ? ` ${allowed}` : ""}; style-src 'unsafe-inline'; font-src data:`;
   const family = font.family.replace(/[<>"]/g, "");
   const size = font.size.replace(/[<>";]/g, "");
-  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html{color-scheme:light;height:auto;overflow-y:hidden;overflow-x:auto;scrollbar-width:thin}body{margin:0;padding:14px 18px 28px;min-height:260px;box-sizing:border-box;color:#000;font-family:${family};font-size:${size};line-height:1.35;overflow-wrap:anywhere;outline:none;caret-color:#0f6cbd}img{max-width:100%;height:auto}html[data-dark] img{filter:invert(1) hue-rotate(180deg)}blockquote{margin:0 0 0 .8em;padding-left:.8em;border-left:2px solid #c8c8c8}a{color:#0563c1}</style></head><body style="margin:0!important;padding:14px 18px 28px!important;box-sizing:border-box!important" contenteditable="true" spellcheck="true">${initial}</body></html>`;
+  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html{color-scheme:light;height:auto;overflow-y:hidden;overflow-x:auto;scrollbar-width:thin}body{margin:0;padding:14px 18px 28px;min-height:260px;box-sizing:border-box;color:#000;font-family:${family};font-size:${size};line-height:1.35;overflow-wrap:anywhere;outline:none;caret-color:#0f6cbd}img{max-width:100%;height:auto}img::selection{background:transparent}html[data-dark] img{filter:invert(1) hue-rotate(180deg)}blockquote{margin:0 0 0 .8em;padding-left:.8em;border-left:2px solid #c8c8c8}a{color:#0563c1}</style></head><body style="margin:0!important;padding:14px 18px 28px!important;box-sizing:border-box!important" contenteditable="true" spellcheck="true">${initial}</body></html>`;
 }
 
 export const Editor = forwardRef<EditorHandle, Props>(function Editor({ initial, font, images, onChange, onFiles, onKey, onBack, label }, ref) {
@@ -80,7 +81,13 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ initial,
   const srcdoc = useRef(shell(initial, font, images));
 
   const doc = () => frame.current?.contentDocument ?? null;
-  const emitChange = () => handlers.current.onChange(doc()?.body.innerHTML ?? "");
+  // La imagen elegida, en un objeto nuevo cada vez que hay que volver a colocar sus tiradores.
+  const [picked, setPicked] = useState<{ img: HTMLImageElement } | null>(null);
+  const replace = () => setPicked((p) => (p?.img.isConnected ? { img: p.img } : null));
+  const emitChange = () => {
+    handlers.current.onChange(doc()?.body.innerHTML ?? "");
+    replace();
+  };
 
   const focusStart = () => {
     const d = doc();
@@ -159,12 +166,19 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ initial,
       d.execCommand("defaultParagraphSeparator", false, "div");
       const fit = () => {
         el.style.height = `${Math.max(d.body.scrollHeight, 260) + 2}px`;
+        replace();
       };
       observer = new ResizeObserver(fit);
       observer.observe(d.body);
       fit();
-      d.addEventListener("input", () => handlers.current.onChange(d.body.innerHTML));
+      d.addEventListener("input", () => {
+        handlers.current.onChange(d.body.innerHTML);
+        replace();
+      });
       d.addEventListener("keydown", (e) => {
+        // Al escribir, fuera los tiradores; Escape solo los quita.
+        if (e.key === "Escape") setPicked((p) => (p && e.stopImmediatePropagation(), null));
+        else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key !== "Shift") setPicked(null);
         if (handlers.current.onKey(e)) {
           e.preventDefault();
         } else if (e.key === "Tab" && e.shiftKey && handlers.current.onBack) {
@@ -207,7 +221,17 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ initial,
       });
       // Los enlaces no se abren dentro del editor al pulsarlos.
       d.addEventListener("click", (e) => {
-        if ((e.target as Element).closest("a")) e.preventDefault();
+        const target = e.target as Element;
+        const img = target.tagName === "IMG" ? (target as HTMLImageElement) : null;
+        setPicked(img && { img });
+        // Seleccionada de verdad: Supr, cortar y copiar actúan sobre ella.
+        if (img) {
+          const range = d.createRange();
+          range.selectNode(img);
+          d.getSelection()?.removeAllRanges();
+          d.getSelection()?.addRange(range);
+        }
+        if (target.closest("a")) e.preventDefault();
       });
       return true;
     };
@@ -224,5 +248,11 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ initial,
     };
   }, []);
 
-  return <iframe ref={frame} className="editor-frame" title={label} sandbox="allow-same-origin" srcDoc={srcdoc.current} />;
+  const el = frame.current;
+  return (
+    <div className="editor-wrap">
+      <iframe ref={frame} className="editor-frame" title={label} sandbox="allow-same-origin" srcDoc={srcdoc.current} />
+      {picked && el && <ImageTools img={picked.img} offset={{ x: el.offsetLeft + el.clientLeft, y: el.offsetTop + el.clientTop }} onChange={emitChange} />}
+    </div>
+  );
 });

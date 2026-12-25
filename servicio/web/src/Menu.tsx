@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "./Icon";
 
-export function MenuButton({ label, icon, className, children }: { label: string; icon: IconName; className: string; children: ReactNode }) {
+export function MenuButton({ label, text, icon, className, children }: { label: string; text?: string; icon: IconName; className: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -40,6 +40,7 @@ export function MenuButton({ label, icon, className, children }: { label: string
   return (
     <div className="menu-anchor" ref={anchor}>
       <button ref={button} type="button" className={className} aria-haspopup="menu" aria-expanded={open} aria-label={label} title={label} onClick={() => setOpen(!open)}>
+        {text}
         <Icon name={icon} />
       </button>
       {open && (

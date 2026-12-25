@@ -258,7 +258,7 @@ export function TrackingPage({ accounts, version, go, onMenu }: { accounts: Mail
                 <option value="unopened">Sin abrir</option>
               </select>
             </div>
-            {!mails.length && <p className="muted">{view.mails.length ? "Ninguno con ese estado." : "Ninguno en este periodo. Al escribir un correo, activa «Saber si lo abren» en el menú ⋯."}</p>}
+            {!mails.length && <p className="muted">{view.mails.length ? "Ninguno con ese estado." : "Ninguno en este periodo. Al escribir un correo, activa «Saber si lo abren» en «Más»."}</p>}
             <ul className="tracked-list">
               {mails.slice(0, limit).map((m) => (
                 <Mail key={m.code} mail={m} go={go} />

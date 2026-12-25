@@ -31,7 +31,8 @@ function hasVisibleText(el: HTMLElement): boolean {
 function tipOf(el: HTMLElement): string | null {
   const explicit = el.getAttribute("data-tooltip");
   if (explicit) return explicit;
-  if (hasVisibleText(el)) return null;
+  // Los tiradores de una imagen (ImageTools.tsx): el aviso estorbaría al arrastrar.
+  if (hasVisibleText(el) || el.matches(".image-handle")) return null;
   const title = el.getAttribute("title");
   if (title) {
     el.dataset.tip = title;
