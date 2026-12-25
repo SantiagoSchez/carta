@@ -10,7 +10,7 @@
 // bajaron antes, de más reciente a más antiguo), esos pasan a su hilo.
 
 import Database from "better-sqlite3";
-import { convert } from "html-to-text";
+import { toText } from "./html.js";
 import { encodeId, type MessageRef } from "./messages.js";
 import { foldReactions, outlookReaction, reactionText, type Reaction } from "./reactions.js";
 
@@ -379,7 +379,7 @@ export class Store {
     const rows = this.db.prepare("SELECT rowid, body_html FROM messages WHERE in_reply_to IS NOT NULL AND body_html LIKE '%/assets/reaction/%'").all() as { rowid: number; body_html: string }[];
     const set = this.db.prepare("UPDATE messages SET reaction = ?, snippet = ? WHERE rowid = ?");
     for (const r of rows) {
-      const reaction = outlookReaction(r.body_html, (html) => convert(html, { wordwrap: false }));
+      const reaction = outlookReaction(r.body_html, (html) => toText(html, { wordwrap: false }));
       if (reaction) set.run(JSON.stringify(reaction), reactionText(reaction), r.rowid);
     }
   }

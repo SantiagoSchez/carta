@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cutElements, cutTags, innerBody } from "../src/html.js";
+import { cutElements, cutTags, innerBody, toText } from "../src/html.js";
 import { cleanHtml } from "../src/outgoing.js";
 import { emlFilename } from "../src/pwa.js";
 import { outlookReaction } from "../src/reactions.js";
@@ -20,6 +20,16 @@ describe("recortes del HTML", () => {
   it("limpia lo que no puede ir en un correo", () => {
     expect(cutTags("a<base href=x>b<meta y>c<link", "base|meta|link")).toBe("abc<link");
     expect(cleanHtml('<p  onclick="x()" class="a">a</p><scr<script></script>ipt>b<iframe src="x">c</iframe><a href="javascript:x">d</a>')).toBe('<p class="a">a</p>b<a href="#">d</a>');
+  });
+
+  it("pasa a texto lo que tiene miles de niveles, sin fallar ni tardar", () => {
+    const opts = { wordwrap: false } as const;
+    expect(toText("<div>a<br>b</div>".repeat(300) + "<p>c</p>", opts)).toContain("a\nb");
+    expect(toText("<p>a".repeat(1000), opts)).toContain("a\n\na");
+    expect(toText(`<style>x{}</style>${"<div>".repeat(8000)}hola&nbsp;&amp;lt; <b>tú</b>`, opts)).toBe("hola &lt; tú");
+    const start = performance.now();
+    for (const tag of ["<div>", "<ul><li>", "<table><tr><td>", "<blockquote>"]) expect(toText(`${tag.repeat(200_000)}fin`, opts)).toBe("fin");
+    expect(performance.now() - start).toBeLessThan(3000);
   });
 
   it("un correo hostil de 2 MB no bloquea el servidor", () => {

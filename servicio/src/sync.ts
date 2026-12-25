@@ -6,9 +6,9 @@
 // más antiguo, para que la bandeja se pueda usar cuanto antes); lo que ya no está (borrado, movido o fuera de la
 // ventana, salvo los antiguos que se han pedido: ver older.ts) se borra; de lo demás se refrescan las marcas (leído, destacado…) y, en Gmail, las etiquetas.
 
-import { convert } from "html-to-text";
 import type { FetchMessageObject, ImapFlow, ListResponse, MessageAddressObject, MessageStructureObject } from "imapflow";
 import { simpleParser } from "mailparser";
+import { toText } from "./html.js";
 import type { Account, Settings } from "./config.js";
 import { NON_MAIL, specialUseOf, withConnection } from "./imap.js";
 import { scopeSearch } from "./older.js";
@@ -130,7 +130,7 @@ function referencesHeader(buf: Buffer | undefined): string | null {
 }
 
 export function htmlToText(html: string): string {
-  return convert(html, { wordwrap: false, selectors: [{ selector: "img", format: "skip" }, { selector: "a", options: { ignoreHref: true } }] });
+  return toText(html, { wordwrap: false, selectors: [{ selector: "img", format: "skip" }, { selector: "a", options: { ignoreHref: true } }] });
 }
 
 export function snippetOf(text: string): string {

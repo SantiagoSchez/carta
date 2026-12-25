@@ -1,8 +1,8 @@
 // Leer y buscar correo en directo por IMAP, sin copia local.
 
-import { convert } from "html-to-text";
 import type { FetchMessageObject, ImapFlow, MessageAddressObject, MessageStructureObject, SearchObject } from "imapflow";
 import { simpleParser, type AddressObject, type ParsedMail } from "mailparser";
+import { toText } from "./html.js";
 import type { Account } from "./config.js";
 import { resolveFolder, withImap } from "./imap.js";
 import type { SecretStore } from "./secrets.js";
@@ -192,7 +192,7 @@ export function formatAddresses(a: AddressObject | AddressObject[] | undefined):
 /** Texto del correo para leerlo: el text/plain si lo hay; si no, el HTML pasado a texto. */
 export function bodyText(parsed: ParsedMail): string {
   if (parsed.text?.trim()) return parsed.text;
-  if (parsed.html) return convert(parsed.html, { wordwrap: false, selectors: [{ selector: "img", format: "skip" }] });
+  if (parsed.html) return toText(parsed.html, { wordwrap: false, selectors: [{ selector: "img", format: "skip" }] });
   return "";
 }
 

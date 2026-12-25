@@ -2,6 +2,61 @@
 // expresiones del tipo /<style[\s\S]*?<\/style>/ vuelven a recorrer el resto en cada etiqueta sin cerrar y, con un correo
 // hecho a propósito, bloquean el servidor durante minutos.
 
+import { convert, type HtmlToTextOptions } from "html-to-text";
+import { Parser } from "htmlparser2";
+
+/** Con más niveles que estos no hay correo de verdad: los boletines más enrevesados no llegan a cien. */
+const MAX_DEPTH = 250;
+
+function tooDeep(html: string): boolean {
+  let depth = 0;
+  const stop = new Error("demasiados niveles");
+  const parser = new Parser({
+    onopentag: () => {
+      if (++depth > MAX_DEPTH) throw stop;
+    },
+    onclosetag: () => void depth--,
+  });
+  try {
+    parser.end(html);
+    return false;
+  } catch (err) {
+    if (err === stop) return true;
+    throw err;
+  }
+}
+
+/** El texto a secas, sin las etiquetas: para lo que no se puede convertir bien. */
+function bareText(html: string): string {
+  const { rest } = cutElements(html, "style|script|head");
+  let out = "";
+  let at = 0;
+  while (at < rest.length) {
+    const open = rest.indexOf("<", at);
+    out += rest.slice(at, open < 0 ? undefined : open);
+    if (open < 0) break;
+    const close = rest.indexOf(">", open);
+    if (close < 0) break;
+    out += " ";
+    at = close + 1;
+  }
+  const names: Record<string, string> = { nbsp: " ", lt: "<", gt: ">", quot: '"', amp: "&" };
+  return out.replace(/&(nbsp|lt|gt|quot|amp);/g, (_, n: string) => names[n]!).replace(/\s+/g, " ").trim();
+}
+
+/**
+ * El HTML de un correo, en texto. html-to-text se queda sin pila con miles de etiquetas anidadas: sin esto, un correo así
+ * haría fallar la sincronización de su carpeta en cada intento y no entraría ninguno más.
+ */
+export function toText(html: string, options: HtmlToTextOptions): string {
+  try {
+    if (!tooDeep(html)) return convert(html, options);
+  } catch (err) {
+    console.warn(`Un correo no se puede convertir a texto (${(err as Error).message}): se guarda sin formato`);
+  }
+  return bareText(html);
+}
+
 interface Token {
   name: string;
   closes: boolean;

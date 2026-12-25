@@ -8,9 +8,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { convert } from "html-to-text";
 import { simpleParser } from "mailparser";
 import * as openpgp from "openpgp";
+import { toText } from "./html.js";
 import type { Account } from "./config.js";
 import type { Prefs } from "./prefs.js";
 import type { SecretStore } from "./secrets.js";
@@ -1012,7 +1012,7 @@ async function parseDecryptedPayload(buf: Buffer): Promise<{ text: string; html:
   const text = parsed.text?.trim()
     ? parsed.text
     : html
-      ? convert(html, { wordwrap: false, selectors: [{ selector: "img", format: "skip" }, { selector: "a", options: { ignoreHref: true } }] })
+      ? toText(html, { wordwrap: false, selectors: [{ selector: "img", format: "skip" }, { selector: "a", options: { ignoreHref: true } }] })
       : "";
   return { text, html, attachments };
 }

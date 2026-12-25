@@ -5,7 +5,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { convert } from "html-to-text";
+import { toText } from "./html.js";
 import { deleteDraftOnServer, freeze, resolveReplacedDraftId, saveDraftFromPwa, sendFromPwa, smtpTransport, type Outgoing, type Transport } from "./outgoing.js";
 import { Pgp } from "./pgp.js";
 import type { PwaContext } from "./pwa.js";
@@ -147,7 +147,7 @@ export class Scheduled {
       state: "waiting",
       attempts: 0,
       error: null,
-      snippet: convert(html, { wordwrap: false, selectors: [{ selector: "img", format: "skip" }] }).replace(/\s+/g, " ").trim().slice(0, 200),
+      snippet: toText(html, { wordwrap: false, selectors: [{ selector: "img", format: "skip" }] }).replace(/\s+/g, " ").trim().slice(0, 200),
       mail: { ...rest, ...(thread ? { thread } : {}) },
       files: files.map((f, i) => ({ name: `${i}.bin`, filename: f.filename, size: f.content.length })),
     };

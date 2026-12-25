@@ -12,7 +12,6 @@
 
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { convert } from "html-to-text";
 import type { ImapFlow } from "imapflow";
 import nodemailer from "nodemailer";
 import addressparser from "nodemailer/lib/addressparser/index.js";
@@ -21,7 +20,7 @@ import type Mail from "nodemailer/lib/mailer/index.js";
 import { accessToken } from "./auth/microsoft.js";
 import { escapeHtml, fontStyle, replySubject, textToHtml } from "./compose.js";
 import { findAccount, type Account } from "./config.js";
-import { cutElements, cutTags, innerBody } from "./html.js";
+import { cutElements, cutTags, innerBody, toText } from "./html.js";
 import { resolveFolder, withImap } from "./imap.js";
 import { decodeId, encodeId, type MessageRef } from "./messages.js";
 import { assembleProtectedMime, Pgp, protectMime } from "./pgp.js";
@@ -517,7 +516,7 @@ async function build(ctx: PwaContext, account: Account, input: Outgoing, keepBcc
     messageId,
     date: new Date(),
     html: `<html><head><meta charset="utf-8"></head><body>${html}${pixel}</body></html>`,
-    text: convert(html, { wordwrap: 78, selectors: [{ selector: "img", format: "skip" }] }),
+    text: toText(html, { wordwrap: 78, selectors: [{ selector: "img", format: "skip" }] }),
     ...(quotedPrintable ? { textEncoding: "quoted-printable" as const } : {}),
     attachments,
     ...thread,
