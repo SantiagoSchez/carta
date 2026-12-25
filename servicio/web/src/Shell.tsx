@@ -43,7 +43,7 @@ function initialFilters(): Filters {
 }
 
 export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; theme: Theme; setTheme: (t: Theme) => void }) {
-  const [route, go] = useRoute();
+  const { route, go, menu: navOpen, setMenu: setNavOpen } = useRoute();
   // Correo visible/enfocado dentro del hilo abierto (para resaltarlo en el hilo desplegado de la lista).
   const [activeMessage, setActiveMessage] = useState<string | undefined>(route.m);
   const [jump, setJump] = useState<{ id: string; explicit: boolean; seq: number } | null>(null);
@@ -54,7 +54,6 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
   }, []);
   const { data, version, refresh, syncNow } = useMailboxes();
   const updates = useUpdates();
-  const [navOpen, setNavOpen] = useState(false);
   const [filters, setFiltersState] = useState(initialFilters);
   const setFilters = (f: Filters) => {
     setFiltersState(f);
@@ -104,7 +103,6 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
   const pending = useRef(0);
   const compose = useCallback((spec: string) => {
     setRestore(null);
-    setNavOpen(false);
     go({ ...routeRef.current, c: spec });
   }, [go]);
   // Clave estable mientras siga abierta la misma sesión de redacción: al autoguardar se actualiza la URL con el nuevo
@@ -378,9 +376,8 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
       removeEventListener("touchmove", onMove);
       removeEventListener("touchend", onEnd);
     };
-  }, [navOpen, route, go]);
+  }, [navOpen, setNavOpen, route, go]);
 
-  useEffect(() => setNavOpen(false), [route.page, route.view, route.account, route.folder, route.label]);
   useEffect(() => {
     document.title = route.page === "settings" ? "Ajustes · Carta" : `${heading} · Carta`;
   }, [route.page, heading]);
