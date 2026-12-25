@@ -416,6 +416,59 @@ export function parseAddresses(list: string[], field: string, strict = true): { 
   return out;
 }
 
+/** Las cabeceras del hilo: las del correo al que se responde, si está en la copia, o las que trae el editor. */
+function threadOf(ctx: PwaContext, input: Outgoing): { inReplyTo?: string; references?: string } {
+  let orig: StoredMessage | null = null;
+  try {
+    orig = input.replyTo ? ctx.store.get(decodeId(input.replyTo)) : null;
+  } catch {
+    // Un id que no vale: quedan las del editor.
+  }
+  if (orig?.messageId) return { inReplyTo: orig.messageId, references: [orig.references, orig.messageId].filter(Boolean).join(" ") };
+  if (input.thread?.inReplyTo) return { inReplyTo: input.thread.inReplyTo, references: input.thread.references ?? input.thread.inReplyTo };
+  return {};
+}
+
+const MAX_ATTACHMENTS = 25 * 1024 * 1024;
+
+export interface Frozen {
+  html: string;
+  thread?: Outgoing["thread"];
+  files: { filename: string; content: Buffer }[];
+}
+
+/** Lo que se está escribiendo, sin depender de nada más: sus adjuntos y las imágenes del cuerpo, ya bajados, y las
+ *  cabeceras del hilo. Para guardarlo y enviarlo otro día, cuando el original o las subidas pueden no estar. */
+export async function freeze(ctx: PwaContext, input: Outgoing): Promise<Frozen> {
+  const account = accountOf(ctx, input.account);
+  if (!account.smtp) throw new HttpError(409, `La cuenta ${account.address} no tiene servidor SMTP: añádelo en Ajustes`);
+  if (![...parseAddresses(input.to, "Para"), ...parseAddresses(input.cc, "CC"), ...parseAddresses(input.bcc, "CCO")].length) throw new HttpError(400, "Falta a quién enviarlo");
+  const SRC = /(\s(?:src|background)\s*=\s*)(["'])(.*?)\2/gi;
+  const clean = cleanHtml(input.html);
+  const images = [...clean.matchAll(SRC)].flatMap((m) => {
+    const part = PART_URL.exec(m[3]!.trim());
+    return part ? [{ message: part[1]!, part: decodeURIComponent(part[2]!) }] : [];
+  });
+  const attached = input.attachments.filter((a): a is { message: string; part: string } => "message" in a);
+  const parts = images.length || attached.length ? await fetchParts(ctx, [...images, ...attached]) : new Map<string, FetchedPart>();
+  const html = clean.replace(SRC, (whole, pre: string, q: string, src: string) => {
+    const part = PART_URL.exec(src.trim());
+    const got = part && parts.get(`${part[1]}/${decodeURIComponent(part[2]!)}`);
+    return got ? `${pre}${q}${dataUri(got.contentType, got.content)}${q}` : whole;
+  });
+  const files = input.attachments.map((a) => {
+    if ("message" in a) {
+      const got = parts.get(`${a.message}/${a.part}`)!;
+      return { filename: got.filename || "adjunto", content: got.content };
+    }
+    const up = ctx.uploads.get(a.upload);
+    return { filename: up.filename, content: readFileSync(up.path) };
+  });
+  if (files.reduce((n, f) => n + f.content.length, 0) > MAX_ATTACHMENTS) throw new HttpError(413, "Los adjuntos pasan de 25 MB, el máximo de un correo");
+  const thread = threadOf(ctx, input);
+  return { html, files, ...(thread.inReplyTo ? { thread: { inReplyTo: thread.inReplyTo, references: thread.references ?? null } } : {}) };
+}
+
 interface Built {
   raw: Buffer;
   messageId: string;
@@ -448,24 +501,9 @@ async function build(ctx: PwaContext, account: Account, input: Outgoing, keepBcc
       attachments.push({ filename: got.filename, content: got.content, contentType: got.contentType });
     }
   }
-  if (total > 25 * 1024 * 1024) throw new HttpError(413, "Los adjuntos pasan de 25 MB, el máximo de un correo");
+  if (total > MAX_ATTACHMENTS) throw new HttpError(413, "Los adjuntos pasan de 25 MB, el máximo de un correo");
 
-  let thread: Pick<Mail.Options, "inReplyTo" | "references"> = {};
-  if (input.replyTo) {
-    let orig: StoredMessage | null = null;
-    try {
-      orig = ctx.store.get(decodeId(input.replyTo));
-    } catch {
-      orig = null;
-    }
-    if (orig?.messageId) {
-      thread = { inReplyTo: orig.messageId, references: [orig.references, orig.messageId].filter(Boolean).join(" ") };
-    } else if (input.thread?.inReplyTo) {
-      thread = { inReplyTo: input.thread.inReplyTo, references: input.thread.references ?? input.thread.inReplyTo };
-    }
-  } else if (input.thread?.inReplyTo) {
-    thread = { inReplyTo: input.thread.inReplyTo, references: input.thread.references ?? input.thread.inReplyTo };
-  }
+  const thread = threadOf(ctx, input);
 
   const node = new MailComposer({
     from: { name: account.fromName, address: account.address },

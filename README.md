@@ -76,6 +76,7 @@
 - **Firma HTML por cuenta**, una para correos nuevos y otra para respuestas, con sus imágenes incrustadas.
 - **Borradores en el servidor**: se guardan solos mientras escribes y aparecen también en Outlook.
 - **Unos segundos para arrepentirte**: el envío espera 10 segundos (configurable) y se puede deshacer.
+- **Programar el envío** para otro día y hora: lo manda el servidor, aunque tengas la app cerrada.
 - **Autocompletar direcciones** con la gente con la que ya te escribes.
 - **OpenPGP opcional**: firmar, cifrar, verificar y descifrar, con búsqueda de claves por WKD y keys.openpgp.org.
 
@@ -151,6 +152,7 @@ flowchart LR
 - **Las carpetas especiales se buscan por su atributo `SPECIAL-USE`** y no por su nombre, que cambia en cada servidor. Si el servidor marca mal la de archivo, se elige a mano en los ajustes de la cuenta.
 - **La copia en Enviados se aprende por cuenta.** Gmail la guarda solo; en las demás se mira tras el primer envío y, si no está, la deja el servicio.
 - **El editor y los correos van en iframes sin scripts**, para que los estilos de un correo no toquen la app.
+- **Un correo programado no se envía dos veces.** Sale de Borradores y se guarda en el servidor hasta su hora. Si no hay conexión, se reintenta durante un día; si se corta cuando ya podía haber salido, no se repite y se avisa en «Programados».
 - **Los borradores se escriben en Aptos 12 pt**, la fuente de Outlook: sin ella, Outlook los enseña en Times New Roman.
 - **Sin calendario**: sigue en Outlook.
 
@@ -252,7 +254,7 @@ git fetch --tags && git checkout vX.Y.Z
 docker compose up -d --build
 ```
 
-Solo hace falta copiar el volumen `carta_data`: cuentas, firmas, claves PGP, preferencias y secretos. La copia contiene contraseñas, así que guárdala cifrada. El otro volumen, `carta_cache`, se vuelve a bajar solo.
+Solo hace falta copiar el volumen `carta_data`: cuentas, firmas, claves PGP, preferencias, secretos y los correos programados que aún no han salido. La copia contiene contraseñas, así que guárdala cifrada. El otro volumen, `carta_cache`, se vuelve a bajar solo.
 
 <details>
 <summary>Variables de entorno</summary>

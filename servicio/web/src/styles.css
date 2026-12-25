@@ -3578,3 +3578,116 @@ a.secondary {
   gap: 0.25rem;
   word-break: break-all;
 }
+
+/* Envío programado: el diálogo y la vista «Programados» */
+
+.schedule-presets,
+.scheduled-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.schedule-presets button {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.1rem 1rem;
+  width: 100%;
+  min-height: 2.75rem;
+  align-items: center;
+  padding: 0.4rem 0.6rem;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.schedule-presets button:hover,
+.schedule-presets button:focus-visible {
+  background: var(--accent-tint);
+}
+
+.schedule-custom {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.scheduled-note {
+  margin: 0;
+  padding: 1.5rem 0.9rem;
+  color: var(--ink-2);
+}
+
+.scheduled-note.error,
+.scheduled-error {
+  color: var(--danger);
+}
+
+.scheduled-item {
+  display: grid;
+  gap: 0.2rem;
+  padding: 0.8rem 0.9rem;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.scheduled-item p {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.scheduled-when,
+.scheduled-files {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8125rem;
+  color: var(--ink-2);
+}
+
+.scheduled-when {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.scheduled-item.failed .scheduled-when {
+  color: var(--danger);
+}
+
+.scheduled-when .icon,
+.scheduled-files .icon {
+  flex: none;
+}
+
+.scheduled-to {
+  font-weight: 600;
+}
+
+.scheduled-snippet,
+.scheduled-error {
+  font-size: 0.875rem;
+}
+
+.scheduled-snippet {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--ink-2);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.scheduled-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin: 0.35rem 0 0 -0.5rem;
+}
+
+.scheduled-actions button {
+  padding: 0.4rem 0.6rem;
+  font-size: 0.875rem;
+}

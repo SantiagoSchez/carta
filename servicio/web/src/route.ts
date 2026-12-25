@@ -1,13 +1,14 @@
 // La ruta de la app vive en la URL (así funcionan el botón de atrás del móvil y los enlaces directos):
 //   /?view=inbox&account=uni&folder=…&label=…&q=…&m=<id>     buzones y correo abierto
 //   …&c=new|reply:<id>|replyall:<id>|forward:<id>|draft:<id>     escribiendo (c), en lugar del lector
+//   /programados                                               los correos programados
 //   /ajustes?tab=cuentas                                       ajustes
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { View } from "./api";
 
 export interface Route {
-  page: "mail" | "settings";
+  page: "mail" | "settings" | "scheduled";
   view?: View;
   account?: string;
   folder?: string;
@@ -26,6 +27,7 @@ function parse(url = location.pathname + location.search): Route {
   const p = new URLSearchParams(search);
   const get = (k: string) => p.get(k) ?? undefined;
   if (path.startsWith("/ajustes")) return { page: "settings", tab: get("tab") };
+  if (path.startsWith("/programados")) return { page: "scheduled" };
   const route: Route = { page: "mail", view: get("view") as View | undefined, account: get("account"), folder: get("folder"), label: get("label"), q: get("q"), m: get("m"), scope: get("scope"), c: get("c") };
   if (!route.view && !route.folder && !route.label) route.view = "inbox";
   return route;
@@ -36,7 +38,7 @@ export function href(r: Route): string {
   const { page, ...rest } = r;
   for (const [k, v] of Object.entries(rest)) if (v) p.set(k, v);
   const qs = p.toString();
-  return `${page === "settings" ? "/ajustes" : "/"}${qs ? `?${qs}` : ""}`;
+  return `${page === "settings" ? "/ajustes" : page === "scheduled" ? "/programados" : "/"}${qs ? `?${qs}` : ""}`;
 }
 
 // El menú lateral y el botón de atrás. En el móvil, bajo la lista de correos hay siempre otra entrada del historial:
@@ -54,7 +56,7 @@ interface Entry {
 const entry = (): Entry => (history.state as Entry | null) ?? {};
 const menuOpen = (e: Entry) => !!e.over || e.d === -1;
 const phone = () => matchMedia("(max-width: 760px)").matches;
-const isList = (r: Route) => r.page === "mail" && !r.m && !r.c && !r.q;
+const isList = (r: Route) => r.page !== "settings" && !r.m && !r.c && !r.q;
 const push = (e: Entry, url: string) => history.pushState(e, "", url);
 const swap = (e: Entry, url: string) => history.replaceState(e, "", url);
 

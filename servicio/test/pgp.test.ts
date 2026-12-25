@@ -13,6 +13,7 @@ import { Pgp, wkdHash } from "../src/pgp.js";
 import { Prefs } from "../src/prefs.js";
 import type { PwaContext } from "../src/pwa.js";
 import { FileSecretStore } from "../src/secrets.js";
+import { Scheduled } from "../src/scheduled.js";
 import { Store } from "../src/store.js";
 import { Syncer, walkStructure } from "../src/sync.js";
 import { Uploads } from "../src/uploads.js";
@@ -307,6 +308,7 @@ describe("API HTTP /api/pgp", () => {
       auth: new Auth(dir, secrets),
     } as ServerContext;
     ctx.syncer = new Syncer({ store: ctx.store, secrets, settings: () => ctx.settings });
+    ctx.scheduled = new Scheduled(ctx);
     const server = createHttpServer(ctx, { adminToken: "adm", commit: "test" });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

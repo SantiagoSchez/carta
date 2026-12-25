@@ -10,6 +10,7 @@ import { decodeId, encodeId } from "../src/messages.js";
 import { Prefs } from "../src/prefs.js";
 import { FileSecretStore } from "../src/secrets.js";
 import { Store, type StoredMessage } from "../src/store.js";
+import { Scheduled } from "../src/scheduled.js";
 import { Syncer } from "../src/sync.js";
 import { Uploads } from "../src/uploads.js";
 
@@ -67,6 +68,7 @@ beforeEach(async () => {
   const secrets = new FileSecretStore(dir);
   ctx = { settings: loadSettings(dir), secrets, dataDir: dir, uploads: new Uploads(dir), store: new Store(":memory:"), prefs: new Prefs(dir), auth: new Auth(dir, secrets) } as ServerContext;
   ctx.syncer = new Syncer({ store: ctx.store, secrets, settings: () => ctx.settings });
+  ctx.scheduled = new Scheduled(ctx);
   vi.spyOn(ctx.syncer, "syncSoon").mockImplementation(() => undefined);
   const f = (account: string, path: string, specialUse: string | null) => ctx.store.setFolder({ account, path, specialUse, uidValidity: "7", lastSync: 1 });
   f("estudio", "INBOX", "\\Inbox");

@@ -11,7 +11,9 @@ import { loadShortcuts, shortcutFor } from "./shortcuts";
 import { accountLabel, isSpecial, title } from "./names";
 import type { SwipeAction } from "./swipe";
 import { Reader } from "./Reader";
-import { useRoute } from "./route";
+import { useRoute, type Route } from "./route";
+import { when } from "./schedule";
+import { ScheduledList } from "./Scheduled";
 import { Settings } from "./Settings";
 import { Sidebar } from "./Sidebar";
 import { UpdateBanner, useUpdates } from "./updates";
@@ -41,6 +43,9 @@ function initialFilters(): Filters {
     return NO_FILTERS;
   }
 }
+
+/** El editor se abre sobre los buzones: desde otra página, sobre la bandeja de entrada. */
+const mailRoute = (r: Route): Route => (r.page === "mail" ? r : { page: "mail", view: "inbox" });
 
 export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; theme: Theme; setTheme: (t: Theme) => void }) {
   const { route, go, menu: navOpen, setMenu: setNavOpen } = useRoute();
@@ -103,7 +108,7 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
   const pending = useRef(0);
   const compose = useCallback((spec: string) => {
     setRestore(null);
-    go({ ...routeRef.current, c: spec });
+    go({ ...mailRoute(routeRef.current), c: spec });
   }, [go]);
   // Clave estable mientras siga abierta la misma sesión de redacción: al autoguardar se actualiza la URL con el nuevo
   // id de borrador (replaceState) sin desmontar el editor ni perder el cursor.
@@ -142,7 +147,7 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
   const reopen = useCallback(
     (snapshot: ComposeSnapshot) => {
       setRestore(snapshot);
-      go({ ...routeRef.current, c: snapshot.spec });
+      go({ ...mailRoute(routeRef.current), c: snapshot.spec });
     },
     [go],
   );
@@ -169,10 +174,45 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
     },
     [say, refresh, reopen],
   );
+  // Un programado que se retoma: ya está en Borradores, y se abre desde ahí.
+  const editScheduled = useCallback(
+    (draftId: string | null) => {
+      setRestore(null);
+      go({ page: "mail", view: "drafts", ...(draftId ? { c: `draft:${draftId}` } : {}) });
+      say("Ya no está programado: ha vuelto a Borradores");
+      void refresh(true);
+    },
+    [go, say, refresh],
+  );
+  const schedule = useCallback(
+    async (payload: Outgoing, snapshot: ComposeSnapshot, at: Date) => {
+      pending.current++;
+      say("Programando…", false, undefined, 60000);
+      try {
+        const { id } = await api<{ id: string }>("/api/scheduled", { method: "POST", body: { ...payload, at: at.toISOString() } });
+        const undo = async () => {
+          say("Abriendo…");
+          try {
+            editScheduled((await api<{ draftId: string | null }>(`/api/scheduled/${id}/draft`, { method: "POST" })).draftId);
+          } catch (e) {
+            say((e as Error).message, true);
+          }
+        };
+        say(`Programado: sale ${when(at)}`, false, { label: "Deshacer", run: () => void undo() }, 8000);
+        void refresh(true);
+      } catch (e) {
+        say(`No se ha programado: ${(e as Error).message}`, true, { label: "Abrir", run: () => reopen(snapshot) }, 20000);
+      } finally {
+        pending.current--;
+      }
+    },
+    [say, refresh, reopen, editScheduled],
+  );
   const onSend = useCallback(
-    (payload: Outgoing, snapshot: ComposeSnapshot) => {
+    (payload: Outgoing, snapshot: ComposeSnapshot, at?: Date) => {
       setRestore(null);
       leaveCompose();
+      if (at) return void schedule(payload, snapshot, at);
       const id = ++outboxId.current;
       let left = undoSeconds();
       if (!left) {
@@ -196,7 +236,7 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
       };
       setOutbox((list) => [...list, { id, left, undo }]);
     },
-    [leaveCompose, sendNow, reopen],
+    [leaveCompose, sendNow, reopen, schedule],
   );
   // Borradores que se están enviando directamente desde el lector (esperando en la bandeja de salida o saliendo ya).
   const [pendingDrafts, setPendingDrafts] = useState<Set<string>>(() => new Set());
@@ -468,6 +508,11 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
         <div className="scrim" onClick={() => setNavOpen(false)} aria-hidden="true" />
         {route.page === "settings" ? (
           <Settings route={route} go={go} mailboxes={data} onChanged={() => void refresh()} onLogout={onLogout} onMenu={() => setNavOpen(true)} theme={theme} setTheme={setTheme} updates={updates} />
+        ) : route.page === "scheduled" ? (
+          <>
+            <ScheduledList accounts={accounts} version={version} onMenu={() => setNavOpen(true)} onEdit={editScheduled} say={say} />
+            <section className="reader-pane empty" aria-hidden="true" />
+          </>
         ) : (
           <>
             <MessageList

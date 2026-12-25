@@ -10,6 +10,7 @@ import { Editor, type EditorHandle } from "./Editor";
 import { accountColor, bytes, previewable } from "./format";
 import { Icon, type IconName } from "./Icon";
 import { accountLabel } from "./names";
+import { ScheduleDialog } from "./Scheduled";
 import { loadShortcuts, shortcutFor } from "./shortcuts";
 
 // Las fuentes que ofrece Outlook y se ven en casi cualquier equipo; Aptos, con sus nombres alternativos.
@@ -135,7 +136,8 @@ interface Props {
   accounts: MailboxAccount[];
   restore: ComposeSnapshot | null;
   onClose: (message?: string) => void;
-  onSend: (payload: Outgoing, snapshot: ComposeSnapshot) => void;
+  /** Con `at`, no se envía: se programa para esa hora. */
+  onSend: (payload: Outgoing, snapshot: ComposeSnapshot, at?: Date) => void;
   onDraftSaved?: (draftId: string) => void;
   say: (text: string, error?: boolean) => void;
 }
@@ -422,38 +424,54 @@ function ComposerForm({ spec, accounts, start, onClose, onSend, onDraftSaved, sa
   }
 
   const sending = useRef(false);
-  async function send() {
+  const [scheduling, setScheduling] = useState(false);
+  /** `at`: cuándo programarlo; «ask», comprobarlo todo y preguntar la hora; sin él, enviarlo. */
+  async function send(at?: Date | "ask") {
     // Dos pulsaciones seguidas, mientras se comprueba o se guarda algo, no lo envían dos veces.
     if (sending.current || closed.current) return;
     sending.current = true;
     try {
-      await trySend();
+      if (at === "ask") {
+        if (latest.current.pgpEncrypt) say("Un correo marcado para cifrar no se puede programar: hasta su hora estaría sin cifrar en el servidor", true);
+        else if (await ready()) setScheduling(true);
+      } else if (at || (await ready())) await deliver(at);
     } finally {
       sending.current = false;
     }
   }
 
-  async function trySend() {
+  /** ¿Se puede enviar tal como está? Si no, dice por qué. */
+  async function ready(): Promise<boolean> {
+    const problem = await findProblem();
+    if (problem) say(problem, true);
+    return !problem && (!!latest.current.subject.trim() || confirm("¿Enviar sin asunto?"));
+  }
+
+  async function findProblem(): Promise<string | null> {
     const l = latest.current;
-    if (l.files.some((f) => !f.ref && !f.error)) return say("Espera a que terminen de subir los adjuntos", true);
-    if (l.files.some((f) => f.error)) return say("Quita los adjuntos que no se han podido subir", true);
+    if (l.files.some((f) => !f.ref && !f.error)) return "Espera a que terminen de subir los adjuntos";
+    if (l.files.some((f) => f.error)) return "Quita los adjuntos que no se han podido subir";
     const all = [...l.to, ...l.cc, ...l.bcc];
-    if (!all.length) return say("Falta a quién enviarlo", true);
+    if (!all.length) return "Falta a quién enviarlo";
     const bad = all.find((a) => !validAddress(a));
-    if (bad) return say(`«${splitAddress(bad).address}» no es una dirección de correo`, true);
-    if (l.pgpSign && !pgpInfo.available) return say("Esta cuenta no tiene clave PGP: configúrala en Ajustes › PGP", true);
+    if (bad) return `«${splitAddress(bad).address}» no es una dirección de correo`;
+    if (l.pgpSign && !pgpInfo.available) return "Esta cuenta no tiene clave PGP: configúrala en Ajustes › PGP";
     if (l.pgpEncrypt) {
-      if (l.bcc.length > 0) return say("No se puede cifrar un correo con CCO (delataría al destinatario oculto)", true);
+      if (l.bcc.length > 0) return "No se puede cifrar un correo con CCO (delataría al destinatario oculto)";
       const res = await checkRecipientKeys([...l.to, ...l.cc]);
-      if (!res) return say("No se han podido comprobar las claves públicas de los destinatarios", true);
-      if (res.missing.length) return say(`Falta clave pública PGP de: ${res.missing.join(", ")}`, true);
+      if (!res) return "No se han podido comprobar las claves públicas de los destinatarios";
+      if (res.missing.length) return `Falta clave pública PGP de: ${res.missing.join(", ")}`;
     }
-    if (!l.subject.trim() && !confirm("¿Enviar sin asunto?")) return;
+    return null;
+  }
+
+  async function deliver(at?: Date) {
     clearTimeout(timer.current);
     if (saving.current) await saving.current.catch(() => undefined);
     closed.current = true;
+    const l = latest.current;
     const body = payload();
-    onSend(body, {
+    const snapshot: ComposeSnapshot = {
       spec,
       start: {
         ...start,
@@ -468,7 +486,8 @@ function ComposerForm({ spec, accounts, start, onClose, onSend, onDraftSaved, sa
         pgp: pgpInfo,
         pgpChoice: { sign: l.pgpSign, encrypt: l.pgpEncrypt },
       },
-    });
+    };
+    onSend(body, snapshot, at);
   }
 
   async function close() {
@@ -526,6 +545,10 @@ function ComposerForm({ spec, accounts, start, onClose, onSend, onDraftSaved, sa
         <button className="primary send-button" onClick={() => void send()}>
           <Icon name="sent" size={18} />
           <span>Enviar</span>
+        </button>
+        <button className="tool" onClick={() => void send("ask")} title="Programar el envío">
+          <Icon name="clock" />
+          <span>Programar</span>
         </button>
         <button className="tool" onClick={() => fileInput.current?.click()}>
           <Icon name="clip" />
@@ -755,6 +778,15 @@ function ComposerForm({ spec, accounts, start, onClose, onSend, onDraftSaved, sa
 
         <Editor ref={editor} initial={start.html} font={start.font} images={start.signatureImages ?? []} onChange={onEditorChange} onFiles={(f) => void addFiles(f)} onKey={sendKey} onBack={() => subjectInput.current?.focus()} label="Cuerpo del correo" />
       </div>
+      {scheduling && (
+        <ScheduleDialog
+          onClose={() => setScheduling(false)}
+          onPick={(at) => {
+            setScheduling(false);
+            void send(at);
+          }}
+        />
+      )}
     </section>
   );
 }

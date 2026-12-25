@@ -15,12 +15,14 @@ import type { ServerContext } from "../src/http.js";
 import { encodeId } from "../src/messages.js";
 import { Prefs } from "../src/prefs.js";
 import { Store } from "../src/store.js";
+import { Scheduled } from "../src/scheduled.js";
 import { Syncer } from "../src/sync.js";
 
 function serverContext(dir: string): ServerContext {
   const secrets = new FileSecretStore(dir);
   const ctx = { settings: loadSettings(dir), secrets, dataDir: dir, uploads: new Uploads(dir), store: new Store(":memory:"), prefs: new Prefs(dir), auth: new Auth(dir, secrets), updates: new UpdateChecker(dir) } as ServerContext;
   ctx.syncer = new Syncer({ store: ctx.store, secrets, settings: () => ctx.settings });
+  ctx.scheduled = new Scheduled(ctx);
   return ctx;
 }
 
@@ -64,6 +66,30 @@ describe("enlaces firmados para ver adjuntos", () => {
     expect((await api(`${path}?key=${key}`, { method: "DELETE" })).status).toBe(401);
     expect((await api("/api/view-keys", { method: "POST", body: JSON.stringify({ paths: [path] }) })).status).toBe(401);
     expect(viewKeyValid(path, keys[path]!, Date.now() + KEY_MS + 1)).toBe(false);
+  });
+});
+
+describe("correos programados por la API", () => {
+  it("se programan, se cambian de hora y se eliminan", async () => {
+    const { settings } = ctx;
+    ctx.settings = { ...settings, accounts: [{ ...account, smtp: { host: "smtp.estudio.example", port: 465, secure: true } }] } as unknown as typeof settings;
+    const call = (method: string, path = "", body?: unknown) => api(`/api/scheduled${path}`, { method, token: ADMIN, ...(body ? { body: JSON.stringify(body) } : {}) });
+    try {
+      const at = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
+      const mail = { account: "estudio", to: ["ana@cliente.example"], subject: "Informe", html: "<p>Hola</p>" };
+      expect((await call("POST", "", mail)).status).toBe(400);
+      const { id } = (await (await call("POST", "", { ...mail, at: at(1) })).json()) as { id: string };
+      const later = at(2);
+      expect((await call("PUT", `/${id}`, { at: later })).status).toBe(200);
+      expect(((await (await call("GET")).json()) as { items: unknown[] }).items).toMatchObject([{ id, at: later, state: "waiting" }]);
+      expect(((await (await api("/api/mailboxes", { token: ADMIN })).json()) as { scheduled: unknown }).scheduled).toEqual({ total: 1, failed: 0 });
+      expect((await api("/api/scheduled")).status).toBe(401);
+      expect((await api("/api/scheduled", { token: MCP })).status).toBe(401);
+      expect((await call("DELETE", `/${id}`)).status).toBe(200);
+      expect((await call("DELETE", `/${id}`)).status).toBe(404);
+    } finally {
+      ctx.settings = settings;
+    }
   });
 });
 

@@ -43,11 +43,11 @@ interface Count {
  *  los no leídos, y las vistas que no son ni ellas ni los borradores, ninguno. */
 function CountBadge({ unread, total }: Count) {
   if (unread) return <span className="count" title={total === undefined ? `${unread} sin leer` : `${unread} sin leer de ${total}`}>{unread}</span>;
-  if (total) return <span className="count total" title={total === 1 ? "1 correo, leído" : `${total} correos, todos leídos`}>{total}</span>;
+  if (total) return <span className="count total" title={total === 1 ? "1 correo" : `${total} correos`}>{total}</span>;
   return null;
 }
 
-function NavItem({ to, go, active, icon, label, count, indent = 0, onDelete, deleteLabel }: { to: Route; go: (r: Route) => void; active: boolean; icon: IconName; label: string; count?: Count; indent?: number; onDelete?: () => void; deleteLabel?: string }) {
+function NavItem({ to, go, active, icon, label, count, warn, indent = 0, onDelete, deleteLabel }: { to: Route; go: (r: Route) => void; active: boolean; icon: IconName; label: string; count?: Count; warn?: string; indent?: number; onDelete?: () => void; deleteLabel?: string }) {
   return (
     <li className={onDelete ? "nav-item deletable" : undefined}>
       <a
@@ -64,6 +64,11 @@ function NavItem({ to, go, active, icon, label, count, indent = 0, onDelete, del
         <Icon name={icon} size={18} />
         <span className="nav-label">{label}</span>
         {count && <CountBadge {...count} />}
+        {warn && (
+          <span className="count warn" title={warn}>
+            !
+          </span>
+        )}
       </a>
       {onDelete && (
         <button className="icon-button small nav-delete" onClick={onDelete} aria-label={`${deleteLabel} «${label}»`} title={deleteLabel}>
@@ -88,6 +93,7 @@ function countIn(accounts: MailboxAccount[], view: View): Count | undefined {
 export function Sidebar({ data, version, route, go, onSync, onClose, onCompose, onNewFolder, onDeleteFolder }: Props) {
   const accounts = data?.accounts ?? [];
   const sync = data?.sync ?? {};
+  const scheduled = data?.scheduled;
   const [collapsed, toggle] = useCollapsed();
   const syncing = Object.values(sync).some((s) => s.state === "syncing");
   const failing = Object.entries(sync).filter(([, s]) => s.state === "error");
@@ -159,6 +165,17 @@ export function Sidebar({ data, version, route, go, onSync, onClose, onCompose, 
               {[...unifiedViews, "flagged" as View].map((v) => (
                 <NavItem key={v} to={{ page: "mail", view: v }} go={go} active={isView(v)} icon={VIEW_ICONS[v]} label={VIEW_NAMES[v]} count={countIn(accounts, v)} />
               ))}
+              {(!!scheduled?.total || route.page === "scheduled") && (
+                <NavItem
+                  to={{ page: "scheduled" }}
+                  go={go}
+                  active={route.page === "scheduled"}
+                  icon="clock"
+                  label="Programados"
+                  count={{ unread: 0, total: scheduled?.total ?? 0 }}
+                  warn={scheduled?.failed ? (scheduled.failed === 1 ? "1 correo no ha salido" : `${scheduled.failed} correos no han salido`) : undefined}
+                />
+              )}
             </ul>
           )}
         </section>

@@ -393,7 +393,8 @@ export class Store {
     return () => this.listeners.delete(fn);
   }
 
-  private changed(): void {
+  /** Avisa a las PWA abiertas de que hay algo nuevo que pedir. */
+  changed(): void {
     for (const fn of this.listeners) fn();
   }
 

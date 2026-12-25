@@ -35,6 +35,12 @@
 //   POST   /api/compose/draft                {…lo del editor}  guarda el borrador en el servidor (sustituye al anterior)
 //   POST   /api/compose/send                 {…lo del editor}  envía por SMTP (ver outgoing.ts)
 //   POST   /api/compose/discard              {account, replaces}  descarta: borra el borrador guardado
+//   GET    /api/scheduled                    los correos programados, por hora → {items}
+//   POST   /api/scheduled                    {…lo del editor, at}  lo programa y quita su borrador (at: fecha ISO; ver scheduled.ts)
+//   PUT    /api/scheduled/:id                {at}  le cambia la hora
+//   POST   /api/scheduled/:id/send           lo envía ya
+//   POST   /api/scheduled/:id/draft          lo desprograma y lo devuelve a Borradores → {draftId}
+//   DELETE /api/scheduled/:id                lo desprograma y lo borra
 //   POST   /api/uploads?filename=            el fichero en el cuerpo: un adjunto para el editor → {id, filename, size}
 //   GET    /api/uploads/:id                  ese adjunto, para verlo desde el editor (?download=1 para bajarlo)
 //   POST   /api/view-keys                    {paths}  firma esas rutas de adjuntos para abrirlas sin la cookie (?key=) → {keys}
@@ -68,6 +74,7 @@ import { Pgp } from "./pgp.js";
 import type { Contact } from "./store.js";
 import { createFolder, deleteFolder, isDestination } from "./folders.js";
 import { viewKey } from "./viewkeys.js";
+import type { Scheduled } from "./scheduled.js";
 import { attachmentHeaders, boolField, field, HttpError, readJson, send } from "./web.js";
 import { actionTask, mailOrigin, parseActions, TaskBody, Twb } from "./twb.js";
 import { z } from "zod";
@@ -76,6 +83,7 @@ export interface PwaContext extends Context {
   store: Store;
   syncer: Syncer;
   prefs: Prefs;
+  scheduled: Scheduled;
 }
 
 export const PALETTE = ["red", "purple", "yellow", "blue", "green", "teal"] as const;
@@ -634,6 +642,7 @@ function mailboxes(ctx: PwaContext) {
       totalLabels: counts[a.id]?.totalLabels ?? {},
     })),
     sync: ctx.syncer.statuses(),
+    scheduled: ctx.scheduled.counts(),
   };
 }
 
@@ -835,6 +844,28 @@ export async function handlePwa(ctx: PwaContext, req: IncomingMessage, res: Serv
       const r = await sendFromPwa(ctx, outgoing(await readJson(req)), smtpTransport(ctx));
       return ok({ ok: r.ok, messageId: r.messageId });
     }
+    return false;
+  }
+  if (resource === "scheduled") {
+    const when = (body: unknown) => Date.parse(field(body, "at"));
+    if (!id && method === "GET") return ok({ items: ctx.scheduled.list() });
+    if (!id && method === "POST") {
+      const body = await readJson(req);
+      return ok(await ctx.scheduled.schedule(outgoing(body), when(body)));
+    }
+    if (id && !sub && method === "PUT") {
+      ctx.scheduled.reschedule(id, when(await readJson(req, 10_000)));
+      return ok({ ok: true });
+    }
+    if (id && !sub && method === "DELETE") {
+      ctx.scheduled.remove(id);
+      return ok({ ok: true });
+    }
+    if (id && sub === "send" && !arg && method === "POST") {
+      await ctx.scheduled.sendNow(id);
+      return ok({ ok: true });
+    }
+    if (id && sub === "draft" && !arg && method === "POST") return ok(await ctx.scheduled.toDraft(id));
     return false;
   }
   if (resource === "view-keys" && !id && method === "POST") {

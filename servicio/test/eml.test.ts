@@ -11,6 +11,7 @@ import { Prefs } from "../src/prefs.js";
 import { emlFilename } from "../src/pwa.js";
 import { FileSecretStore } from "../src/secrets.js";
 import { Store } from "../src/store.js";
+import { Scheduled } from "../src/scheduled.js";
 import { Syncer } from "../src/sync.js";
 import { Uploads } from "../src/uploads.js";
 
@@ -116,6 +117,7 @@ describe("GET /api/messages/:id/eml", () => {
       auth: new Auth(dir, secrets),
     } as ServerContext;
     ctx.syncer = new Syncer({ store: ctx.store, secrets, settings: () => ctx.settings });
+    ctx.scheduled = new Scheduled(ctx);
     const server = createHttpServer(ctx, { adminToken: ADMIN, commit: "abc123", webDir: join(dir, "web") });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

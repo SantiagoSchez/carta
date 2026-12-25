@@ -91,6 +91,20 @@ export interface SyncStatus {
 
 export type View = "inbox" | "sent" | "drafts" | "archive" | "trash" | "junk" | "flagged";
 
+/** Un correo programado (scheduled.ts). */
+export interface ScheduledMail {
+  id: string;
+  account: string;
+  at: string;
+  state: "waiting" | "sending" | "failed";
+  error: string | null;
+  retryAt: string | null;
+  to: string[];
+  subject: string;
+  snippet: string;
+  attachments: string[];
+}
+
 export type AccountColor = "red" | "purple" | "yellow" | "blue" | "green" | "teal";
 
 export interface MailboxAccount {
@@ -113,6 +127,8 @@ export interface MailboxAccount {
 export interface Mailboxes {
   accounts: MailboxAccount[];
   sync: Record<string, SyncStatus>;
+  /** Los correos programados que hay, y cuántos no han podido salir. */
+  scheduled: { total: number; failed: number };
 }
 
 export interface AccountConfig {
