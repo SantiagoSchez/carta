@@ -44,7 +44,7 @@ function shell(initial: string, font: Props["font"], images: string[]): string {
   const csp = `default-src 'none'; img-src ${location.origin} data: blob:${allowed ? ` ${allowed}` : ""}; style-src 'unsafe-inline'; font-src data:`;
   const family = font.family.replace(/[<>"]/g, "");
   const size = font.size.replace(/[<>";]/g, "");
-  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html{color-scheme:light;height:auto;overflow-y:hidden;overflow-x:auto;scrollbar-width:thin}body{margin:0;padding:14px 18px 28px;min-height:260px;box-sizing:border-box;background:#fff;color:#000;font-family:${family};font-size:${size};line-height:1.35;overflow-wrap:anywhere;outline:none;caret-color:#0f6cbd}img{max-width:100%;height:auto}blockquote{margin:0 0 0 .8em;padding-left:.8em;border-left:2px solid #c8c8c8}a{color:#0563c1}</style></head><body style="margin:0!important;padding:14px 18px 28px!important;box-sizing:border-box!important" contenteditable="true" spellcheck="true">${initial}</body></html>`;
+  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html{color-scheme:light;height:auto;overflow-y:hidden;overflow-x:auto;scrollbar-width:thin}body{margin:0;padding:14px 18px 28px;min-height:260px;box-sizing:border-box;color:#000;font-family:${family};font-size:${size};line-height:1.35;overflow-wrap:anywhere;outline:none;caret-color:#0f6cbd}img{max-width:100%;height:auto}html[data-dark] img{filter:invert(1) hue-rotate(180deg)}blockquote{margin:0 0 0 .8em;padding-left:.8em;border-left:2px solid #c8c8c8}a{color:#0563c1}</style></head><body style="margin:0!important;padding:14px 18px 28px!important;box-sizing:border-box!important" contenteditable="true" spellcheck="true">${initial}</body></html>`;
 }
 
 export const Editor = forwardRef<EditorHandle, Props>(function Editor({ initial, font, images, onChange, onFiles, onKey, onBack, label }, ref) {
@@ -103,12 +103,20 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ initial,
     const el = frame.current;
     if (!el) return;
     let observer: ResizeObserver | undefined;
+    let theme: MutationObserver | undefined;
     let raf = 0;
     const attach = () => {
       const d = el.contentDocument;
       // Hasta que carga el srcdoc, el iframe tiene un about:blank que se tira.
       if (!d?.body || d.URL !== "about:srcdoc" || d.body.dataset.ready) return !!d?.body?.dataset.ready;
       d.body.dataset.ready = "1";
+      // En oscuro, styles.css invierte el iframe entero, para no tocar los colores de lo que se va a enviar; las
+      // imágenes se invierten aquí otra vez y quedan como son. La marca va en <html>, que no se envía.
+      const paint = () => d.documentElement.toggleAttribute("data-dark", document.documentElement.dataset.theme === "dark");
+      theme?.disconnect();
+      theme = new MutationObserver(paint);
+      theme.observe(document.documentElement, { attributeFilter: ["data-theme"] });
+      paint();
       d.execCommand("styleWithCSS", false, "true");
       d.execCommand("defaultParagraphSeparator", false, "div");
       const fit = () => {
@@ -160,6 +168,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ initial,
     return () => {
       cancelAnimationFrame(raf);
       observer?.disconnect();
+      theme?.disconnect();
       el.removeEventListener("load", attach);
     };
   }, []);

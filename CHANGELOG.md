@@ -20,6 +20,7 @@ De la versión más reciente a la más antigua. Las versiones siguen [SemVer](ht
 
 ### Cambiado
 
+- En el tema oscuro, los correos ya no salen sobre un fondo blanco, ni al leerlos ni al escribirlos. El texto que no se leería se aclara, y los fondos de color de los boletines se respetan. Solo cambia cómo se ven: lo que se envía y lo que se imprime queda igual.
 - Un correo se guarda en Borradores en cuanto se empieza a escribir, y también al salir de la app, sin esperar a que se deje de teclear.
 
 ### Corregido

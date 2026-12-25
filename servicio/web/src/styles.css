@@ -2178,7 +2178,8 @@ label,
   min-height: 60px;
   border: 0;
   border-radius: 4px;
-  background: #fff;
+  /* La de dentro: si no coinciden, el navegador pinta un fondo opaco. */
+  color-scheme: light;
 }
 
 .plain-text {
@@ -2289,7 +2290,6 @@ label,
 .signature-preview {
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: #fff;
   min-height: 12rem;
   overflow: auto;
 }
@@ -2448,7 +2448,6 @@ label,
   padding: 1rem 1.25rem;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: #fff;
   color: #1b1b1b;
   font: 15px/1.5 -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
   overflow: auto;
@@ -2989,7 +2988,18 @@ label,
   border: 1px solid var(--line-soft);
   border-top: 0;
   border-radius: 0 0 var(--radius) var(--radius);
-  background: #fff;
+  color-scheme: light;
+}
+
+/* En oscuro, lo que se edita se invierte al pintarlo: los colores que se envían o se guardan son los de siempre. Las
+   imágenes se invierten dos veces (Editor.tsx) y quedan como son. */
+:root[data-theme="dark"] :is(.editor-frame, .signature-rich) {
+  border-color: #dddbd6;
+  filter: invert(0.9) hue-rotate(180deg);
+}
+
+:root[data-theme="dark"] .signature-rich img {
+  filter: invert(1) hue-rotate(180deg);
 }
 
 .reply-tools {

@@ -5,6 +5,7 @@
 
 import { useEffect, useMemo, useRef } from "react";
 import type { PartRef } from "./api";
+import { darken, type Rgb } from "./darkMail";
 import { forwardKeys } from "./shortcuts";
 
 export interface Prepared {
@@ -14,7 +15,7 @@ export interface Prepared {
 
 const REMOTE = /^\s*(https?:)?\/\//i;
 
-export function prepareHtml(source: string, opts: { showRemote: boolean; inline?: PartRef[]; partUrl?: (part: string) => string; dark?: boolean }): Prepared {
+export function prepareHtml(source: string, opts: { showRemote: boolean; inline?: PartRef[]; partUrl?: (part: string) => string }): Prepared {
   const doc = new DOMParser().parseFromString(source, "text/html");
   doc.querySelectorAll("script, noscript, meta, base, link[rel~=preload], link[rel~=prefetch], iframe, frame, frameset, object, embed, applet").forEach((e) => e.remove());
 
@@ -54,7 +55,7 @@ export function prepareHtml(source: string, opts: { showRemote: boolean; inline?
   const style = doc.createElement("style");
   // La altura la pone la página (el iframe crece con el contenido): sin scroll vertical propio, aunque el correo
   // fije html o body al 100 %. Lo ancho que no quepa sí se desplaza en horizontal.
-  style.textContent = `html{color-scheme:light;height:auto!important;min-height:0!important;overflow-y:hidden!important;overflow-x:auto;scrollbar-width:thin;scrollbar-color:#c3c7cd transparent}body{margin:0!important;padding:16px 20px;height:auto!important;min-height:0!important;overflow:visible!important;background:#fff;color:#1b1b1b;font:15px/1.5 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;overflow-wrap:anywhere}#__correo{display:flow-root}img{max-width:100%;height:auto}pre{white-space:pre-wrap}blockquote{margin-left:.5em;padding-left:.75em;border-left:2px solid #ccc}`;
+  style.textContent = `html{color-scheme:light;height:auto!important;min-height:0!important;overflow-y:hidden!important;overflow-x:auto;scrollbar-width:thin;scrollbar-color:#c3c7cd transparent}body{margin:0!important;padding:16px 20px;height:auto!important;min-height:0!important;overflow:visible!important;color:#1b1b1b;font:15px/1.5 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;overflow-wrap:anywhere}#__correo{display:flow-root}img{max-width:100%;height:auto}pre{white-space:pre-wrap}blockquote{margin-left:.5em;padding-left:.75em;border-left:2px solid #ccc}`;
   head.prepend(meta, charset, base, style);
   const wrap = doc.createElement("div");
   wrap.id = "__correo";
@@ -64,6 +65,14 @@ export function prepareHtml(source: string, opts: { showRemote: boolean; inline?
   doc.body.style.setProperty("padding", "16px clamp(16px, 4vw, 20px)", "important");
   doc.body.style.setProperty("box-sizing", "border-box", "important");
   return { html: `<!doctype html>${doc.documentElement.outerHTML}`, remote };
+}
+
+/** El color del panel sobre el que va el correo (--panel, en hexadecimal), si el tema es oscuro. */
+function darkPanel(): Rgb | null {
+  if (document.documentElement.dataset.theme !== "dark") return null;
+  const hex = getComputedStyle(document.documentElement).getPropertyValue("--panel").trim();
+  const n = /^#[0-9a-f]{6}$/i.test(hex) ? parseInt(hex.slice(1), 16) : 0x202124;
+  return [n >> 16, (n >> 8) & 255, n & 255];
 }
 
 export function MailFrame({ html, title }: { html: string; title: string }) {
@@ -115,12 +124,24 @@ export function MailFrame({ html, title }: { html: string; title: string }) {
       const height = wrap.getBoundingClientRect().bottom + doc.documentElement.scrollTop + parseFloat(body.paddingBottom) + scrollbar;
       frame.style.height = `${Math.max(Math.ceil(height), 60)}px`;
     };
+    let undo: (() => void) | undefined;
+    const paint = () => {
+      undo?.();
+      const panel = darkPanel();
+      undo = panel && watched ? darken(watched, panel) : undefined;
+    };
+    const unpaint = () => {
+      undo?.();
+      undo = undefined;
+    };
     const attach = () => {
       const doc = frame.contentDocument;
       const wrap = doc?.getElementById("__correo");
       if (!doc || !wrap || doc === watched) return false;
       watched = doc;
       forwardKeys(doc, frame);
+      undo = undefined;
+      paint();
       fit();
       observer?.disconnect();
       observer = new ResizeObserver(fit);
@@ -134,13 +155,22 @@ export function MailFrame({ html, title }: { html: string; title: string }) {
     };
     poll();
     const onLoad = () => {
-      attach();
+      // Otra vez al terminar: las hojas de estilo remotas llegan después.
+      if (!attach()) paint();
       fit();
     };
+    const theme = new MutationObserver(paint);
+    theme.observe(document.documentElement, { attributeFilter: ["data-theme"] });
+    // El papel es blanco.
+    window.addEventListener("beforeprint", unpaint);
+    window.addEventListener("afterprint", paint);
     frame.addEventListener("load", onLoad);
     return () => {
       cancelAnimationFrame(raf);
       frame.removeEventListener("load", onLoad);
+      theme.disconnect();
+      window.removeEventListener("beforeprint", unpaint);
+      window.removeEventListener("afterprint", paint);
       observer?.disconnect();
     };
   }, [html]);
