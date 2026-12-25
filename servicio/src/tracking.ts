@@ -1,10 +1,11 @@
 // Seguimiento de aperturas (opcional): una imagen de 1×1 con un código único al final de cada correo que se envía con
 // seguimiento. Al abrirlo, el programa del destinatario la pide y queda apuntado cuándo y con qué tipo de programa (nunca
 // la IP). Se sirve en un puerto propio que no hace nada más, para publicar solo ese y no la app. Solo existe si hay
-// MAIL_TRACKING_URL. Los datos, en <data>/tracking.db: no se pueden reconstruir.
+// MAIL_TRACKING_URL. Los datos, en <data>/tracking/: no se pueden reconstruir.
 
 import Database from "better-sqlite3";
 import { randomBytes } from "node:crypto";
+import { mkdirSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 
@@ -16,6 +17,8 @@ const TOO_SOON = 10_000;
 const SAME_OPEN = 30_000;
 /** Por correo: que nadie pueda llenar el disco pidiendo la imagen sin parar. */
 const MAX_OPENS = 500;
+/** Lo más que se mira a cada lado de una imagen propia para encontrar su etiqueta. */
+const MAX_TAG = 4096;
 const TEST_MS = 5 * 60_000;
 
 const SCHEMA = `
@@ -86,7 +89,10 @@ export class Tracking {
     readonly url: string,
     private readonly onOpen: () => void = () => undefined,
   ) {
-    this.db = new Database(dataDir === ":memory:" ? dataDir : join(dataDir, "tracking.db"));
+    // En su propia carpeta, sin los secretos al lado.
+    const dir = join(dataDir, "tracking");
+    if (dataDir !== ":memory:") mkdirSync(dir, { recursive: true, mode: 0o700 });
+    this.db = new Database(dataDir === ":memory:" ? dataDir : join(dir, "tracking.db"));
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("foreign_keys = ON");
     this.db.exec(SCHEMA);
@@ -132,9 +138,24 @@ export class Tracking {
 
   /** Quita de un cuerpo las imágenes de seguimiento propias: ni verlo en Carta ni citarlo cuenta como apertura. */
   strip(html: string): string {
-    if (!html.includes(".gif")) return html;
+    // Lo que llega aquí puede ser hostil: se recorre una sola vez, buscando el código hacia atrás desde cada «.gif». Con una
+    // expresión regular para la etiqueta entera, muchos «<img» sin cerrar bloquearían el servidor durante minutos.
     const known = this.db.prepare("SELECT 1 FROM mails WHERE code = ?");
-    return html.replace(/<img\b[^>]*\/([A-Za-z0-9_-]{22})\.gif[^>]*>/gi, (tag, code: string) => (tag.includes(`${this.url}/${code}.gif`) || known.get(code) ? "" : tag));
+    let out = "";
+    let done = 0;
+    for (let gif = html.indexOf(".gif"); gif >= 0; gif = html.indexOf(".gif", gif + 4)) {
+      const code = html.slice(Math.max(gif - 22, done), gif);
+      if (!CODE.test(code) || html[gif - 23] !== "/") continue;
+      if (!html.slice(Math.max(gif - 23 - this.url.length, 0), gif - 23).endsWith(this.url) && !known.get(code)) continue;
+      // La etiqueta: desde el último «<» hasta el siguiente «>», y no más lejos de lo que mide una de verdad.
+      const before = html.slice(Math.max(gif - MAX_TAG, done), gif);
+      const open = before.lastIndexOf("<");
+      const close = html.slice(gif, gif + MAX_TAG).indexOf(">");
+      if (open < 0 || close < 0 || !/^<img\s/i.test(before.slice(open, open + 5))) continue;
+      out += html.slice(done, gif - before.length + open);
+      done = gif + close + 1;
+    }
+    return done ? out + html.slice(done) : html;
   }
 
   list(): TrackedMail[] {
@@ -172,17 +193,21 @@ export class Tracking {
   }
 }
 
-/** El servidor público de la imagen: responde siempre lo mismo, exista o no el código, y no da nada más. */
+/** El servidor público de la imagen: la da para cualquier código, exista o no, y a todo lo demás responde 404. */
 export function createPixelServer(tracking: Tracking): Server {
   const server = createServer({ requestTimeout: 10_000, headersTimeout: 5_000, keepAliveTimeout: 5_000 }, (req, res) => {
     if (req.method !== "GET" && req.method !== "HEAD") {
       res.writeHead(405, { Connection: "close" }).end();
       return;
     }
+    const code = /^\/([A-Za-z0-9_-]{22})\.gif(?:\?|$)/.exec(req.url ?? "")?.[1];
+    if (!code) {
+      res.writeHead(404, { "Content-Length": 0 }).end();
+      return;
+    }
     if (req.method === "GET") {
-      const code = /^\/([A-Za-z0-9_-]{22})\.gif(?:\?|$)/.exec(req.url ?? "")?.[1];
       try {
-        if (code) tracking.record(code, req.headers["user-agent"] ?? "");
+        tracking.record(code, req.headers["user-agent"] ?? "");
       } catch (err) {
         console.error(`No se ha podido apuntar una apertura: ${(err as Error).message}`);
       }

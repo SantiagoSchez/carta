@@ -65,6 +65,17 @@ describe("enviar con seguimiento", () => {
   });
 });
 
+it("un HTML hostil no bloquea el servidor al quitar las imágenes propias", async () => {
+  const code = codeIn(await sendIt(mail({ track: true })))!;
+  const own = `${PX}/${code}.gif`;
+  const MB = 1024 * 1024;
+  const fill = (s: string) => s.repeat(Math.ceil((2 * MB) / s.length));
+  const start = performance.now();
+  for (const html of [fill("<img ") + ".gif", fill("<img src=/AAAAAAAAAAAAAAAAAAAAAA.gif "), fill(`${own} `), fill("<") + own, fill(`<img src="${own}"`), fill(".gif")]) tracking.strip(html);
+  expect(performance.now() - start).toBeLessThan(3000);
+  expect(tracking.strip(`a<IMG src="${own}">b<img src='${own}' alt="">c<a href="${own}">d</a>`)).toBe(`abc<a href="${own}">d</a>`);
+});
+
 describe("aperturas", () => {
   const reg = (code: string, at: number) => tracking.register({ code, account: "estudio", messageId: "<a@x>", subject: "s", to: [] }, at);
   const code = "abcdefghijklmnopqrstuv";
@@ -90,7 +101,7 @@ describe("aperturas", () => {
 });
 
 describe("el puerto público", () => {
-  it("responde siempre la misma imagen y no da nada más", async () => {
+  it("da la misma imagen exista o no el código, y nada más", async () => {
     const server = createPixelServer(tracking);
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -104,7 +115,8 @@ describe("el puerto público", () => {
       const good = await get(`/${code}.gif`);
       expect(good.slice(0, 3)).toEqual([200, "image/gif", true]);
       expect(good[3].startsWith("474946383961")).toBe(true);
-      for (const path of ["/AAAAAAAAAAAAAAAAAAAAAA.gif", "/", "/api/mailboxes", "/health", "/..%2f..%2fetc"]) expect(await get(path)).toEqual(good);
+      expect(await get("/AAAAAAAAAAAAAAAAAAAAAA.gif")).toEqual(good);
+      for (const path of ["/", "/api/mailboxes", "/api/version", "/health", "/..%2f..%2fetc", `/x/${code}.gif`]) expect(await get(path)).toEqual([404, null, undefined, ""]);
       expect((await get(`/${code}.gif`, "HEAD"))[3]).toBe("");
       expect((await get(`/${code}.gif`, "POST"))[0]).toBe(405);
       expect(tracking.list()[0]!.opens).toEqual([{ at: expect.any(Number), client: "Windows", automatic: false }]);
@@ -120,7 +132,7 @@ describe("el puerto público", () => {
   it("solo con una dirección válida", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
-      for (const [value, url] of [["", undefined], ["px.example.com", undefined], ['https://a"b.example', undefined], ["javascript:alert(1)", undefined], ["https://px.example.com/", PX]] as const) {
+      for (const [value, url] of [["", undefined], ["px.example.com", undefined], ['https://a"b.example', undefined], ["javascript:alert(1)", undefined], ["http://px.example.com", undefined], ["http://127.0.0.1:8081", "http://127.0.0.1:8081"], ["https://px.example.com/", PX]] as const) {
         vi.stubEnv("MAIL_TRACKING_URL", value);
         expect(trackingConfig()?.url).toBe(url);
       }

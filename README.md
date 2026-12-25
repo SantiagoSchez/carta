@@ -246,7 +246,7 @@ Solo si usas [twb](https://github.com/SantiagoSchez/tmux-web-bridge) 1.51 o post
 
 ### Seguimiento de aperturas (opcional)
 
-Los correos que envíes con «Seguir» llevan al final una imagen invisible. Al abrirlos, el programa del destinatario la pide a tu servidor. Para eso hace falta una dirección que se vea desde internet, pero **no hay que publicar la app**: la imagen sale por un puerto aparte, el 8081, que responde siempre esa misma imagen y no da acceso a nada más.
+Los correos que envíes con «Seguir» llevan al final una imagen invisible. Al abrirlos, el programa del destinatario la pide a tu servidor. Para eso hace falta una dirección que se vea desde internet, pero **no hay que publicar la app**: la imagen sale por un puerto aparte, el 8081, que solo sabe responder esa imagen. Corre dentro del mismo servicio que la app: mantén Carta al día.
 
 1. En `.env`, pon la dirección pública de la imagen y ejecuta `docker compose up -d`:
 
@@ -293,11 +293,33 @@ px.example.com {
 }
 ```
 
-En nginx, un `server` como el de la app con `proxy_pass http://127.0.0.1:8081;` y sin guardar en caché.
+En nginx:
+
+```nginx
+limit_req_zone $server_name zone=carta_img:1m rate=30r/s;   # dentro de http {}
+
+server {
+    listen 443 ssl;
+    server_name px.example.com;
+    ssl_certificate     /ruta/fullchain.pem;
+    ssl_certificate_key /ruta/privkey.pem;
+
+    access_log off;                      # si no, guardaría la IP de quien abre
+    limit_req zone=carta_img burst=60 nodelay;
+
+    location ~ "^/[A-Za-z0-9_-]{22}\.gif$" {
+        limit_except GET { deny all; }
+        proxy_pass http://127.0.0.1:8081;
+    }
+    location / { return 404; }
+}
+```
+
+Si el mismo proxy sirve también la app o algo privado, pon un `default_server` que rechace los nombres desconocidos: sin él, una petición con otro nombre puede acabar en un sitio que no querías publicar.
 
 </details>
 
-Las aperturas son orientativas. Muchos programas no cargan las imágenes; Apple Mail puede cargarlas sin que nadie abra el correo, y se marcan como «Sin confirmar»; y con varios destinatarios no se sabe cuál lo abrió. Se guarda la hora y el tipo de programa, nunca la IP. El destinatario no recibe ningún aviso: según dónde esté y para qué lo uses, puede que tengas que informarle o pedirle permiso.
+Las aperturas son orientativas. Muchos programas no cargan las imágenes; Apple Mail puede cargarlas sin que nadie abra el correo, y se marcan como «Sin confirmar»; con varios destinatarios no se sabe cuál lo abrió; y si abres en otro programa la copia de Enviados de una cuenta de Gmail, o la de un correo firmado con PGP, cuenta como una apertura. Se guarda la hora y el tipo de programa, nunca la IP. El destinatario no recibe ningún aviso: según dónde esté y para qué lo uses, puede que tengas que informarle o pedirle permiso.
 
 ### Actualizar y hacer copias
 
