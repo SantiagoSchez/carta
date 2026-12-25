@@ -77,7 +77,7 @@
 - **Borradores en el servidor**: se guardan solos mientras escribes y aparecen también en Outlook.
 - **Unos segundos para arrepentirte**: el envío espera 10 segundos (configurable) y se puede deshacer.
 - **Programar el envío** para otro día y hora: lo manda el servidor, aunque tengas la app cerrada.
-- **Saber si lo abren** (opcional): seguimiento de aperturas por correo, desactivado de fábrica, y un panel con lo que envías, lo que te responden y cuándo te leen.
+- **Saber si lo abren** (opcional): [seguimiento de aperturas](#seguimiento-de-aperturas-opcional) por correo, desactivado de fábrica, y un panel con lo que envías, lo que te responden y cuándo te leen.
 - **Autocompletar direcciones** con la gente con la que ya te escribes.
 - **OpenPGP opcional**: firmar, cifrar, verificar y descifrar, con búsqueda de claves por WKD y keys.openpgp.org.
 
@@ -246,16 +246,22 @@ Solo si usas [twb](https://github.com/SantiagoSchez/tmux-web-bridge) 1.51 o post
 
 ### Seguimiento de aperturas (opcional)
 
-Los correos que envíes con «Seguir» llevan al final una imagen invisible. Al abrirlos, el programa del destinatario la pide a tu servidor. Para eso hace falta una dirección que se vea desde internet, pero **no hay que publicar la app**: la imagen sale por un puerto aparte, el 8081, que solo sabe responder esa imagen. Corre dentro del mismo servicio que la app: mantén Carta al día.
+Los correos que envíes con «Seguir» llevan al final una imagen invisible. Al abrirlos, el programa del destinatario la pide a tu servidor, y Carta apunta la hora. Sin configurarlo, no aparece ni el botón ni el panel.
 
-1. En `.env`, pon la dirección pública de la imagen y ejecuta `docker compose up -d`:
+#### Configurarlo
+
+Hace falta una dirección que se vea desde internet, pero **no hay que publicar la app**: la imagen sale por un puerto aparte, el 8081, que solo sabe responder esa imagen. Publica ese puerto y nunca el 8080. Corre dentro del mismo servicio que la app, así que mantén Carta al día.
+
+1. Elige un nombre para la imagen, como `px.example.com`. Los destinatarios pueden verlo en el código del correo.
+2. Ponlo en `.env`, con `https`, y ejecuta `docker compose up -d`:
 
    ```bash
    MAIL_TRACKING_URL=https://px.example.com
    ```
 
-2. Haz que esa dirección llegue a `127.0.0.1:8081`, de una de estas formas.
-3. En Ajustes › Seguimiento, pulsa «Probar», mejor desde fuera de tu red. Ahí también se activa en todos los correos nuevos.
+3. Haz que esa dirección llegue a `127.0.0.1:8081` de una de las formas de abajo.
+4. Recarga Carta y pulsa «Probar» en Ajustes › Seguimiento.
+5. Envía un correo con «Seguir» a una cuenta tuya de otro servicio, espera más de 10 segundos y ábrelo allí: tiene que salir como «Abierto» en el panel.
 
 <details>
 <summary>Con un túnel de Cloudflare, sin abrir puertos</summary>
@@ -269,7 +275,13 @@ ingress:
   - service: http_status:404
 ```
 
-No le pongas delante Cloudflare Access ni un desafío para bots: quien pide la imagen es el programa del destinatario. Si `cloudflared` corre en otra máquina, pon en `MAIL_TRACKING_BIND` la dirección de tu servidor en la que tiene que escuchar.
+Si `cloudflared` corre en otra máquina, pon en `MAIL_TRACKING_BIND` la dirección de tu servidor en la que tiene que escuchar, y deja que solo esa máquina llegue al puerto.
+
+Quien pide la imagen es el programa del destinatario, desde cualquier país. Revisa en Cloudflare, solo para ese nombre:
+
+- **Access** y los desafíos para bots: no se los pongas delante.
+- **Reglas del WAF por país**: exceptúalo. Gmail, por ejemplo, pide las imágenes desde los servidores de Google, no desde donde está el destinatario.
+- **Hotlink Protection** (en Scrape Shield), si la tienes activada: bloquea las imágenes que se piden desde otra web, como hacen algunos correos web. Se quita para un solo nombre con una regla de configuración, o con una del WAF que se salte esa protección.
 
 </details>
 
@@ -315,11 +327,37 @@ server {
 }
 ```
 
+Si nginx está detrás de un túnel de Cloudflare, sirve igual: el servicio del túnel es la dirección de nginx, con el nombre público en «Origin Server Name».
+
 Si el mismo proxy sirve también la app o algo privado, pon un `default_server` que rechace los nombres desconocidos: sin él, una petición con otro nombre puede acabar en un sitio que no querías publicar.
 
 </details>
 
-Las aperturas son orientativas. Muchos programas no cargan las imágenes; Apple Mail puede cargarlas sin que nadie abra el correo, y se marcan como «Sin confirmar»; con varios destinatarios no se sabe cuál lo abrió; y si abres en otro programa la copia de Enviados de una cuenta de Gmail, o la de un correo firmado con PGP, cuenta como una apertura. Se guarda la hora y el tipo de programa, nunca la IP. El destinatario no recibe ningún aviso: según dónde esté y para qué lo uses, puede que tengas que informarle o pedirle permiso.
+#### Usarlo
+
+- **En un correo**: pulsa «Seguir» en el editor antes de enviarlo o programarlo. Viene desactivado; para que esté activado en todos los nuevos, márcalo en Ajustes › Seguimiento. Los correos cifrados con PGP no lo llevan.
+- **En el panel**: «Seguimiento», en la barra lateral, enseña cuántos correos envías, cuántos se responden y se abren, cuánto tardan y a qué horas. Se filtra por periodo y por cuenta. Al tocar un correo se ve cada apertura.
+
+| Estado | Qué significa |
+| --- | --- |
+| Abierto | Un programa ha cargado la imagen, casi siempre porque alguien ha abierto el correo |
+| Sin confirmar | Solo la ha cargado un programa por su cuenta, como Apple Mail o un antivirus, o en los 10 segundos siguientes al envío |
+| Sin abrir | Nadie ha cargado la imagen: no lo han abierto, o su programa no carga imágenes |
+
+#### Lo que conviene saber
+
+- **Es orientativo.** Con varios destinatarios no se sabe cuál lo abrió, y quien tenga el correo puede volver a cargar la imagen.
+- **Tus propias aperturas.** Ver tus enviados en Carta no cuenta. Abrir en otro programa la copia de Enviados de una cuenta de Gmail, o la de un correo firmado con PGP, sí.
+- **Qué se guarda.** El asunto, los destinatarios, la hora de cada apertura y el tipo de programa, nunca la IP. Se queda en tu servidor y no caduca.
+- **El destinatario no recibe ningún aviso.** Según dónde esté y para qué lo uses, puede que tengas que informarle o pedirle permiso.
+
+#### Si no funciona
+
+| Qué pasa | Qué mirar |
+| --- | --- |
+| No aparecen «Seguir» ni «Seguimiento» | Que `MAIL_TRACKING_URL` esté en `.env` y empiece por `https://`, haber recreado el contenedor y recargado la app |
+| «Probar» no llega a la imagen | El DNS, el certificado y que el proxy o el túnel apunte al 8081 |
+| «Probar» funciona, pero los correos salen siempre «Sin abrir» | Bloqueos por país, contra bots o de *hotlinking* delante de la imagen |
 
 ### Actualizar y hacer copias
 
