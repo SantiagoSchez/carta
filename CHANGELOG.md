@@ -25,6 +25,7 @@ De la versión más reciente a la más antigua. Las versiones siguen [SemVer](ht
 ### Corregido
 
 - Seguridad: un correo preparado a propósito podía bloquear Carta durante minutos al recibirlo, responderlo o reenviarlo.
+- El texto de los correos deja siempre un margen con los bordes de la pantalla, aunque el correo pida lo contrario. En el móvil se notaba más.
 - Al recargar la app varias veces seguidas o tenerla abierta en muchas pestañas, ya no se queda sin cargar las cuentas.
 
 ## 1.0.0 - 2026-12-23

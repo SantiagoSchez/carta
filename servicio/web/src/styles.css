@@ -2603,6 +2603,11 @@ label,
     margin-inline: -1rem;
   }
 
+  /* El texto plano no lleva el margen que pone MailFrame. */
+  .message-body .plain-text {
+    padding: 0.75rem 1rem;
+  }
+
   .message-card.folded {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto auto;

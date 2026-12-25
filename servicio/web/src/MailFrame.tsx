@@ -60,6 +60,9 @@ export function prepareHtml(source: string, opts: { showRemote: boolean; inline?
   wrap.id = "__correo";
   while (doc.body.firstChild) wrap.appendChild(doc.body.firstChild);
   doc.body.appendChild(wrap);
+  // El margen con los bordes, en la propia etiqueta: muchos correos lo ponen a cero, a menudo con !important.
+  doc.body.style.setProperty("padding", "16px clamp(16px, 4vw, 20px)", "important");
+  doc.body.style.setProperty("box-sizing", "border-box", "important");
   return { html: `<!doctype html>${doc.documentElement.outerHTML}`, remote };
 }
 
