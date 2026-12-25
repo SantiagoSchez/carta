@@ -246,7 +246,7 @@ Solo si usas [twb](https://github.com/SantiagoSchez/tmux-web-bridge) 1.51 o post
 
 ### Seguimiento de aperturas (opcional)
 
-Los correos que envíes con «Seguir» llevan al final una imagen invisible. Al abrirlos, el programa del destinatario la pide a tu servidor, y Carta apunta la hora. Sin configurarlo, no aparece ni el botón ni el panel.
+Los correos que envíes con seguimiento llevan al final una imagen invisible. Al abrirlos, el programa del destinatario la pide a tu servidor, y Carta apunta la hora. Sin configurarlo, no aparece ni la opción ni el panel.
 
 #### Configurarlo
 
@@ -261,7 +261,7 @@ Hace falta una dirección que se vea desde internet, pero **no hay que publicar 
 
 3. Haz que esa dirección llegue a `127.0.0.1:8081` de una de las formas de abajo.
 4. Recarga Carta y pulsa «Probar» en Ajustes › Seguimiento.
-5. Envía un correo con «Seguir» a una cuenta tuya de otro servicio, espera más de 10 segundos y ábrelo allí: tiene que salir como «Abierto» en el panel.
+5. Envía un correo con «Saber si lo abren» (en el menú ⋯ del editor) a una cuenta tuya de otro servicio, espera más de 10 segundos y ábrelo allí: tiene que salir como «Abierto» en el panel.
 
 <details>
 <summary>Con un túnel de Cloudflare, sin abrir puertos</summary>
@@ -335,7 +335,7 @@ Si el mismo proxy sirve también la app o algo privado, pon un `default_server` 
 
 #### Usarlo
 
-- **En un correo**: pulsa «Seguir» en el editor antes de enviarlo o programarlo. Viene desactivado; para que esté activado en todos los nuevos, márcalo en Ajustes › Seguimiento. Los correos cifrados con PGP no lo llevan.
+- **En un correo**: activa «Saber si lo abren» en el menú ⋯ del editor antes de enviarlo o programarlo. Viene desactivado; para que esté activado en todos los nuevos, márcalo en Ajustes › Seguimiento. Los correos cifrados con PGP no lo llevan.
 - **En el panel**: «Seguimiento», en la barra lateral, enseña cuántos correos envías, cuántos se responden y se abren, cuánto tardan y a qué horas. Se filtra por periodo y por cuenta. Al tocar un correo se ve cada apertura.
 
 | Estado | Qué significa |
@@ -355,7 +355,7 @@ Si el mismo proxy sirve también la app o algo privado, pon un `default_server` 
 
 | Qué pasa | Qué mirar |
 | --- | --- |
-| No aparecen «Seguir» ni «Seguimiento» | Que `MAIL_TRACKING_URL` esté en `.env` y empiece por `https://`, haber recreado el contenedor y recargado la app |
+| No aparecen «Saber si lo abren» ni «Seguimiento» | Que `MAIL_TRACKING_URL` esté en `.env` y empiece por `https://`, haber recreado el contenedor y recargado la app |
 | «Probar» no llega a la imagen | El DNS, el certificado y que el proxy o el túnel apunte al 8081 |
 | «Probar» funciona, pero los correos salen siempre «Sin abrir» | Bloqueos por país, contra bots o de *hotlinking* delante de la imagen |
 

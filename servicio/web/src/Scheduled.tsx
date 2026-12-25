@@ -135,7 +135,7 @@ export function ScheduledList({ accounts, version, onMenu, onEdit, say }: ListPr
       </header>
       {error && <p className="scheduled-note error">No se pueden cargar: {error}</p>}
       {!error && !items && <p className="scheduled-note">Cargando…</p>}
-      {items && !items.length && <p className="scheduled-note">No hay ningún correo programado. Para programar uno, pulsa «Programar» al escribirlo.</p>}
+      {items && !items.length && <p className="scheduled-note">No hay ningún correo programado. Para programar uno, pulsa la flecha junto a «Enviar» al escribirlo.</p>}
       <ul className="scheduled-list">
         {items?.map((m) => {
           const url = `/api/scheduled/${m.id}`;

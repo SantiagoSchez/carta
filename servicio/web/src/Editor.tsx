@@ -7,6 +7,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 export interface EditorHandle {
   html(): string;
   focus(): void;
+  insertImages(files: File[]): Promise<void>;
   exec(command: string, value?: string): void;
   /** Cambia la firma (al cambiar de cuenta): el bloque .signature, o al final si no lo hay. */
   replaceSignature(html: string): void;
@@ -37,6 +38,30 @@ function readAsDataUrl(file: File): Promise<string> {
   });
 }
 
+const MAX_SIDE = 1600;
+
+/** Una imagen para el texto. Las fotos del móvil pesan varios MB y van dentro del correo: las grandes se reducen. */
+async function inlineImage(file: File): Promise<string> {
+  if (file.size > 1_000_000 && /^image\/(jpeg|png|webp)$/.test(file.type)) {
+    try {
+      const bitmap = await createImageBitmap(file);
+      const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(bitmap.width * scale);
+      canvas.height = Math.round(bitmap.height * scale);
+      const pen = canvas.getContext("2d")!;
+      // El JPEG no tiene transparencia: sin esto, saldría negra.
+      pen.fillStyle = "#fff";
+      pen.fillRect(0, 0, canvas.width, canvas.height);
+      pen.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL("image/jpeg", 0.85);
+    } catch {
+      // El navegador no la sabe leer: va tal cual.
+    }
+  }
+  return readAsDataUrl(file);
+}
+
 function shell(initial: string, font: Props["font"], images: string[]): string {
   // Lo remoto, bloqueado (una imagen de un correo citado avisaría a su remitente), salvo las imágenes de las firmas,
   // una a una por su URL. El servidor ya las da sin espacios, comas, puntos y coma ni comillas.
@@ -57,20 +82,33 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ initial,
   const doc = () => frame.current?.contentDocument ?? null;
   const emitChange = () => handlers.current.onChange(doc()?.body.innerHTML ?? "");
 
+  const focusStart = () => {
+    const d = doc();
+    if (!d) return;
+    frame.current?.contentWindow?.focus();
+    // Al principio, delante de la firma y la cita.
+    const range = d.createRange();
+    range.setStart(d.body, 0);
+    range.collapse(true);
+    const sel = d.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+  };
+  /** Donde esté el cursor o, si aún no se ha entrado en el texto, al principio. */
+  const insertImages = async (files: File[]) => {
+    const urls = await Promise.all(files.filter((f) => f.type.startsWith("image/")).map(inlineImage));
+    const d = doc();
+    if (!d || !urls.length) return;
+    if (d.getSelection()?.rangeCount) frame.current?.contentWindow?.focus();
+    else focusStart();
+    for (const url of urls) d.execCommand("insertHTML", false, `<img src="${url}" alt="">`);
+    emitChange();
+  };
+
   useImperativeHandle(ref, () => ({
     html: () => doc()?.body.innerHTML ?? "",
-    focus: () => {
-      const d = doc();
-      if (!d) return;
-      frame.current?.contentWindow?.focus();
-      // Al principio, delante de la firma y la cita.
-      const range = d.createRange();
-      range.setStart(d.body, 0);
-      range.collapse(true);
-      const sel = d.getSelection();
-      sel?.removeAllRanges();
-      sel?.addRange(range);
-    },
+    focus: focusStart,
+    insertImages: (files) => insertImages(files),
     exec: (command, value) => {
       frame.current?.contentWindow?.focus();
       doc()?.execCommand(command, false, value);
@@ -120,7 +158,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ initial,
       d.execCommand("styleWithCSS", false, "true");
       d.execCommand("defaultParagraphSeparator", false, "div");
       const fit = () => {
-        el.style.height = `${Math.max(d.documentElement.scrollHeight, 260) + 2}px`;
+        el.style.height = `${Math.max(d.body.scrollHeight, 260) + 2}px`;
       };
       observer = new ResizeObserver(fit);
       observer.observe(d.body);
@@ -143,9 +181,8 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ initial,
         e.preventDefault();
         const images = files.filter((f) => f.type.startsWith("image/"));
         const rest = files.filter((f) => !f.type.startsWith("image/"));
-        for (const img of images) d.execCommand("insertHTML", false, `<img src="${await readAsDataUrl(img)}" alt="">`);
         if (rest.length) handlers.current.onFiles(rest);
-        handlers.current.onChange(d.body.innerHTML);
+        await insertImages(images);
       };
       d.addEventListener("paste", (e) => {
         const files = [...(e.clipboardData?.files ?? [])];
@@ -153,7 +190,21 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ initial,
         if (files.length && !e.clipboardData?.types.includes("text/html")) void takeFiles(files, e);
       });
       d.addEventListener("dragover", (e) => e.preventDefault());
-      d.addEventListener("drop", (e) => void takeFiles([...(e.dataTransfer?.files ?? [])], e));
+      d.addEventListener("drop", (e) => {
+        const at = e.dataTransfer?.files.length ? d.caretRangeFromPoint?.(e.clientX, e.clientY) : null;
+        if (at && d.body.contains(at.startContainer)) {
+          d.getSelection()?.removeAllRanges();
+          d.getSelection()?.addRange(at);
+        }
+        void takeFiles([...(e.dataTransfer?.files ?? [])], e);
+      });
+      // El iframe puede ser más alto que lo escrito: pulsar en el hueco también lleva al texto.
+      d.addEventListener("mousedown", (e) => {
+        if (e.target !== d.documentElement) return;
+        e.preventDefault();
+        if (d.getSelection()?.rangeCount) el.contentWindow?.focus();
+        else focusStart();
+      });
       // Los enlaces no se abren dentro del editor al pulsarlos.
       d.addEventListener("click", (e) => {
         if ((e.target as Element).closest("a")) e.preventDefault();

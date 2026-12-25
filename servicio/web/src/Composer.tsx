@@ -9,6 +9,7 @@ import { AddressField, splitAddress, validAddress } from "./AddressField";
 import { Editor, type EditorHandle } from "./Editor";
 import { accountColor, bytes, previewable } from "./format";
 import { Icon, type IconName } from "./Icon";
+import { MenuButton, MenuItem } from "./Menu";
 import { accountLabel } from "./names";
 import { ScheduleDialog } from "./Scheduled";
 import { loadShortcuts, shortcutFor } from "./shortcuts";
@@ -189,6 +190,19 @@ export function Composer(props: Props) {
   return <ComposerForm {...props} start={start} />;
 }
 
+/** Una opción activada, a la vista bajo el asunto. */
+function Option({ icon, name, onRemove }: { icon: IconName; name: string; onRemove: () => void }) {
+  return (
+    <li>
+      <Icon name={icon} size={16} />
+      {name}
+      <button type="button" aria-label={`Quitar: ${name}`} title="Quitar" onClick={onRemove}>
+        <Icon name="close" size={14} />
+      </button>
+    </li>
+  );
+}
+
 function ComposerForm({ spec, accounts, tracking, start, onClose, onSend, onDraftSaved, say }: Props & { start: ComposeStart }) {
   const { mode } = parseSpec(spec);
   const [account, setAccount] = useState(start.account);
@@ -216,6 +230,9 @@ function ComposerForm({ spec, accounts, tracking, start, onClose, onSend, onDraf
   const editor = useRef<EditorHandle>(null);
   const subjectInput = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const imageInput = useRef<HTMLInputElement>(null);
+  // Solo cuenta en el móvil: en pantallas anchas el formato está siempre a la vista.
+  const [showFormat, setShowFormat] = useState(false);
 
   // Lo último de todo, para los temporizadores y el desmontaje (al desmontar, editor.current ya es null).
   const latest = useRef({ account, to, cc, bcc, subject, files, pgpSign, pgpEncrypt, track });
@@ -276,7 +293,7 @@ function ComposerForm({ spec, accounts, tracking, start, onClose, onSend, onDraf
         draft.current = { id: r.draftId, messageId: r.messageId };
         if (changes.current === seq) dirty.current = false;
         if (!unmounted.current) {
-          setStatus(`Borrador guardado a las ${new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}`);
+          setStatus(`Guardado a las ${new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}`);
           if (r.draftId && !closed.current) onDraftSaved?.(r.draftId);
         }
       });
@@ -284,7 +301,7 @@ function ComposerForm({ spec, accounts, tracking, start, onClose, onSend, onDraf
       try {
         await job;
       } catch (e) {
-        if (!unmounted.current) setStatus("No se ha podido guardar el borrador");
+        if (!unmounted.current) setStatus("No se ha guardado");
         else if (fromUnmount) say(`No se ha podido guardar el borrador: ${(e as Error).message}`, true);
         throw e;
       } finally {
@@ -547,67 +564,57 @@ function ComposerForm({ spec, accounts, tracking, start, onClose, onSend, onDraf
   const acc = accounts.find((a) => a.id === account);
 
   return (
-    <section className="reader-pane composer" aria-label={TITLES[mode]}>
+    <section
+      className="reader-pane composer"
+      aria-label={TITLES[mode]}
+      // Sobre el texto, las imágenes se insertan (Editor.tsx); en el resto del editor, todo se adjunta.
+      onDragOver={(e) => e.dataTransfer.types.includes("Files") && e.preventDefault()}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return;
+        e.preventDefault();
+        void addFiles([...e.dataTransfer.files]);
+      }}
+    >
       <div className="reader-toolbar">
-        <button className="icon-button only-narrow" onClick={() => void close()} aria-label="Cerrar y guardar en Borradores">
-          <Icon name="back" />
-        </button>
-        <button className="primary send-button" onClick={() => void send()}>
-          <Icon name="sent" size={18} />
-          <span>Enviar</span>
-        </button>
-        <button className="tool" onClick={() => void send("ask")} title="Programar el envío">
-          <Icon name="clock" />
-          <span>Programar</span>
-        </button>
-        <button className="tool" onClick={() => fileInput.current?.click()}>
-          <Icon name="clip" />
-          <span>Adjuntar</span>
-        </button>
-        <button
-          type="button"
-          className={`tool ${pgpSign ? "active" : ""}`}
-          aria-pressed={pgpSign}
-          disabled={!pgpInfo.available}
-          title={pgpInfo.available ? (pgpSign ? "Firma PGP/MIME activada" : "Firmar este correo con PGP") : "Configura una clave PGP para esta cuenta en Ajustes › PGP"}
-          onClick={() => setPgpSign((v) => !v)}
-        >
-          <Icon name={pgpSign ? "shieldCheck" : "shield"} />
-          <span>Firmar</span>
-        </button>
-        <button
-          type="button"
-          className={`tool ${pgpEncrypt ? "active" : ""}`}
-          aria-pressed={pgpEncrypt}
-          title={pgpEncrypt ? "Cifrado PGP/MIME activado" : "Cifrar este correo con PGP"}
-          onClick={() => setPgpEncrypt((v) => !v)}
-        >
-          <Icon name={pgpEncrypt ? "lock" : "lockOpen"} />
-          <span>Cifrar</span>
-        </button>
-        {tracking?.enabled && (
-          <button
-            type="button"
-            className={`tool ${track ? "active" : ""}`}
-            aria-pressed={track}
-            disabled={pgpEncrypt}
-            title={pgpEncrypt ? "Un correo cifrado no lleva seguimiento" : track ? "Sabrás si lo abren" : "Saber si abren este correo"}
-            onClick={() => setTrackChoice(!track)}
-          >
-            <Icon name={track ? "eye" : "eyeOff"} />
-            <span>Seguir</span>
-          </button>
-        )}
-        <button className="tool" onClick={() => void discard()}>
-          <Icon name="trash" />
-          <span>Descartar</span>
+        <button className="icon-button" onClick={() => void close()} aria-label="Cerrar y guardar en Borradores" title="Cerrar (se guarda en Borradores)">
+          <span className="only-narrow">
+            <Icon name="back" />
+          </span>
+          <span className="only-wide">
+            <Icon name="close" />
+          </span>
         </button>
         <span className="compose-status" role="status">
-          {pgpEncrypt ? "Cifrado: no se guarda en Borradores" : status}
+          {pgpEncrypt ? "Cifrado: sin borrador" : status}
         </span>
-        <button className="icon-button only-wide" onClick={() => void close()} aria-label="Cerrar y guardar en Borradores" title="Cerrar (se guarda en Borradores)">
-          <Icon name="close" />
-        </button>
+        <MenuButton label="Opciones del correo" icon="more" className="icon-button">
+          <MenuItem icon="shield" checked={pgpSign} disabled={!pgpInfo.available} note={pgpInfo.available ? undefined : "Configura tu clave en Ajustes › PGP"} onClick={() => setPgpSign(!pgpSign)}>
+            Firmar con PGP
+          </MenuItem>
+          <MenuItem icon="lock" checked={pgpEncrypt} onClick={() => setPgpEncrypt(!pgpEncrypt)}>
+            Cifrar con PGP
+          </MenuItem>
+          {tracking?.enabled && (
+            <MenuItem icon="eye" checked={track} disabled={pgpEncrypt} note={pgpEncrypt ? "Un correo cifrado no lo lleva" : undefined} onClick={() => setTrackChoice(!track)}>
+              Saber si lo abren
+            </MenuItem>
+          )}
+          <hr />
+          <MenuItem icon="trash" danger onClick={() => void discard()}>
+            Descartar
+          </MenuItem>
+        </MenuButton>
+        <div className="send-split">
+          <button className="primary send-button" onClick={() => void send()}>
+            <Icon name="sent" size={18} />
+            <span>Enviar</span>
+          </button>
+          <MenuButton label="Más formas de enviar" icon="down" className="primary send-more">
+            <MenuItem icon="clock" onClick={() => void send("ask")}>
+              Programar el envío
+            </MenuItem>
+          </MenuButton>
+        </div>
         <input
           ref={fileInput}
           type="file"
@@ -615,6 +622,17 @@ function ComposerForm({ spec, accounts, tracking, start, onClose, onSend, onDraf
           hidden
           onChange={(e) => {
             void addFiles([...(e.target.files ?? [])]);
+            e.target.value = "";
+          }}
+        />
+        <input
+          ref={imageInput}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          onChange={(e) => {
+            void editor.current?.insertImages([...(e.target.files ?? [])]);
             e.target.value = "";
           }}
         />
@@ -684,6 +702,14 @@ function ComposerForm({ spec, accounts, tracking, start, onClose, onSend, onDraf
           </div>
         </div>
 
+        {(pgpSign || pgpEncrypt || track) && (
+          <ul className="compose-options" aria-label="Opciones activadas">
+            {pgpSign && <Option icon="shieldCheck" name="Firmado" onRemove={() => setPgpSign(false)} />}
+            {pgpEncrypt && <Option icon="lock" name="Cifrado" onRemove={() => setPgpEncrypt(false)} />}
+            {track && <Option icon="eye" name="Con seguimiento" onRemove={() => setTrackChoice(false)} />}
+          </ul>
+        )}
+
         {pgpEncrypt && (
           <div className={`pgp-banner ${bcc.length > 0 || (keyCheck && keyCheck.missing.length > 0) ? "warn" : keyCheck && keyCheck.found.length > 0 ? "ok" : ""}`} role="status">
             <Icon name="lock" size={16} />
@@ -743,60 +769,76 @@ function ComposerForm({ spec, accounts, tracking, start, onClose, onSend, onDraf
           </ul>
         )}
 
-        <div className="format-bar" role="toolbar" aria-label="Formato">
-          <button type="button" className="icon-button small fmt-letter" title="Negrita (Ctrl+B)" aria-label="Negrita" onMouseDown={(e) => e.preventDefault()} onClick={fmt("bold")}>
-            <b>N</b>
-          </button>
-          <button type="button" className="icon-button small fmt-letter" title="Cursiva (Ctrl+I)" aria-label="Cursiva" onMouseDown={(e) => e.preventDefault()} onClick={fmt("italic")}>
-            <i>K</i>
-          </button>
-          <button type="button" className="icon-button small fmt-letter" title="Subrayado (Ctrl+U)" aria-label="Subrayado" onMouseDown={(e) => e.preventDefault()} onClick={fmt("underline")}>
-            <u>S</u>
-          </button>
-          <select
-            className="fmt-size fmt-font"
-            aria-label="Fuente"
-            title="Fuente"
-            value=""
-            onChange={(e) => {
-              if (e.target.value) editor.current?.exec("fontName", e.target.value);
-            }}
-          >
-            <option value="">Fuente</option>
-            {FONTS.map(([name, family]) => (
-              <option key={name} value={family} style={{ fontFamily: family }}>
-                {name}
-              </option>
-            ))}
-          </select>
-          <select
-            className="fmt-size"
-            aria-label="Tamaño de la letra"
-            value=""
-            onChange={(e) => {
-              if (e.target.value) editor.current?.exec("fontSize", e.target.value);
-            }}
-          >
-            <option value="">Tamaño</option>
-            <option value="2">Pequeño</option>
-            <option value="3">Normal</option>
-            <option value="5">Grande</option>
-            <option value="6">Muy grande</option>
-          </select>
-          <label className="icon-button small fmt-color" title="Color de la letra" onMouseDown={(e) => e.stopPropagation()}>
-            <Icon name="textColor" size={18} />
-            <input type="color" aria-label="Color de la letra" defaultValue="#c00000" onChange={(e) => editor.current?.exec("foreColor", e.target.value)} />
-          </label>
-          {tool("highlight", "Resaltar", fmt("hiliteColor", "#ffff00"))}
-          {tool("listBullet", "Viñetas", fmt("insertUnorderedList"))}
-          {tool("listNumber", "Numeración", fmt("insertOrderedList"))}
-          {tool("outdent", "Reducir sangría", fmt("outdent"))}
-          {tool("indent", "Aumentar sangría", fmt("indent"))}
-          {tool("link", "Enlace (Ctrl+K)", () => {
-            const url = prompt("Dirección del enlace");
-            if (url) editor.current?.exec("createLink", /^[a-z]+:/i.test(url) ? url : `https://${url}`);
-          })}
-          {tool("clearFormat", "Quitar el formato", fmt("removeFormat"))}
+        <div className="format-bar">
+          <div className="insert-tools">
+            <button type="button" className="tool" onClick={() => fileInput.current?.click()}>
+              <Icon name="clip" size={18} />
+              <span>Adjuntar</span>
+            </button>
+            <button type="button" className="tool" title="Insertar una imagen en el texto" onMouseDown={(e) => e.preventDefault()} onClick={() => imageInput.current?.click()}>
+              <Icon name="image" size={18} />
+              <span>Imagen</span>
+            </button>
+            <button type="button" className={`tool format-toggle ${showFormat ? "active" : ""}`} aria-expanded={showFormat} onMouseDown={(e) => e.preventDefault()} onClick={() => setShowFormat(!showFormat)}>
+              <Icon name="textColor" size={18} />
+              <span>Formato</span>
+            </button>
+          </div>
+          <div className={`format-tools ${showFormat ? "open" : ""}`} role="toolbar" aria-label="Formato">
+            <button type="button" className="icon-button small fmt-letter" title="Negrita (Ctrl+B)" aria-label="Negrita" onMouseDown={(e) => e.preventDefault()} onClick={fmt("bold")}>
+              <b>N</b>
+            </button>
+            <button type="button" className="icon-button small fmt-letter" title="Cursiva (Ctrl+I)" aria-label="Cursiva" onMouseDown={(e) => e.preventDefault()} onClick={fmt("italic")}>
+              <i>K</i>
+            </button>
+            <button type="button" className="icon-button small fmt-letter" title="Subrayado (Ctrl+U)" aria-label="Subrayado" onMouseDown={(e) => e.preventDefault()} onClick={fmt("underline")}>
+              <u>S</u>
+            </button>
+            <select
+              className="fmt-size fmt-font"
+              aria-label="Fuente"
+              title="Fuente"
+              value=""
+              onChange={(e) => {
+                if (e.target.value) editor.current?.exec("fontName", e.target.value);
+              }}
+            >
+              <option value="">Fuente</option>
+              {FONTS.map(([name, family]) => (
+                <option key={name} value={family} style={{ fontFamily: family }}>
+                  {name}
+                </option>
+              ))}
+            </select>
+            <select
+              className="fmt-size"
+              aria-label="Tamaño de la letra"
+              value=""
+              onChange={(e) => {
+                if (e.target.value) editor.current?.exec("fontSize", e.target.value);
+              }}
+            >
+              <option value="">Tamaño</option>
+              <option value="2">Pequeño</option>
+              <option value="3">Normal</option>
+              <option value="5">Grande</option>
+              <option value="6">Muy grande</option>
+            </select>
+            <label className="icon-button small fmt-color" title="Color de la letra" onMouseDown={(e) => e.stopPropagation()}>
+              <Icon name="textColor" size={18} />
+              <input type="color" aria-label="Color de la letra" defaultValue="#c00000" onChange={(e) => editor.current?.exec("foreColor", e.target.value)} />
+            </label>
+            {tool("highlight", "Resaltar", fmt("hiliteColor", "#ffff00"))}
+            {tool("listBullet", "Viñetas", fmt("insertUnorderedList"))}
+            {tool("listNumber", "Numeración", fmt("insertOrderedList"))}
+            {tool("outdent", "Reducir sangría", fmt("outdent"))}
+            {tool("indent", "Aumentar sangría", fmt("indent"))}
+            {tool("link", "Enlace (Ctrl+K)", () => {
+              const url = prompt("Dirección del enlace");
+              if (url) editor.current?.exec("createLink", /^[a-z]+:/i.test(url) ? url : `https://${url}`);
+            })}
+            {tool("clearFormat", "Quitar el formato", fmt("removeFormat"))}
+          </div>
         </div>
 
         <Editor ref={editor} initial={start.html} font={start.font} images={start.signatureImages ?? []} onChange={onEditorChange} onFiles={(f) => void addFiles(f)} onKey={sendKey} onBack={() => subjectInput.current?.focus()} label="Cuerpo del correo" />

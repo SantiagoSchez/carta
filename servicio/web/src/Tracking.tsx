@@ -258,7 +258,7 @@ export function TrackingPage({ accounts, version, go, onMenu }: { accounts: Mail
                 <option value="unopened">Sin abrir</option>
               </select>
             </div>
-            {!mails.length && <p className="muted">{view.mails.length ? "Ninguno con ese estado." : "Ninguno en este periodo. Al escribir un correo, activa «Seguir» para saber si se abre."}</p>}
+            {!mails.length && <p className="muted">{view.mails.length ? "Ninguno con ese estado." : "Ninguno en este periodo. Al escribir un correo, activa «Saber si lo abren» en el menú ⋯."}</p>}
             <ul className="tracked-list">
               {mails.slice(0, limit).map((m) => (
                 <Mail key={m.code} mail={m} go={go} />
@@ -317,7 +317,7 @@ export function TrackingSettings({ onChanged }: { onChanged: () => void }) {
     <div className="stack">
       <div className="stack small">
         <h2>Saber si abren tus correos</h2>
-        <p className="muted">Los correos que envíes con «Seguir» llevan al final una imagen invisible. Cuando el destinatario los abre, su programa la pide a tu servidor, y lo ves en Seguimiento. Se guarda la hora y el tipo de programa, no la dirección IP.</p>
+        <p className="muted">Los correos que envíes con seguimiento llevan al final una imagen invisible. Cuando el destinatario los abre, su programa la pide a tu servidor, y lo ves en Seguimiento. Se guarda la hora y el tipo de programa, no la dirección IP.</p>
       </div>
       {!report.enabled ? (
         <div className="stack small">
@@ -346,7 +346,7 @@ export function TrackingSettings({ onChanged }: { onChanged: () => void }) {
                 });
               }}
             />
-            <span>Activar «Seguir» en todos los correos nuevos. Se puede quitar en cada uno.</span>
+            <span>Activar el seguimiento en todos los correos nuevos. Se puede quitar en cada uno.</span>
           </label>
           <div className="stack small">
             <h2>Dirección pública</h2>

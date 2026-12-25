@@ -2698,8 +2698,88 @@ label,
   padding-inline: 1.1rem;
 }
 
+.send-split {
+  display: flex;
+  gap: 1px;
+}
+
+.send-split .send-button {
+  border-radius: var(--radius) 0 0 var(--radius);
+}
+
+.send-split .send-more {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding-inline: 0.45rem;
+  border-radius: 0 var(--radius) var(--radius) 0;
+}
+
+.menu-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.5rem;
+  color: var(--ink-2);
+}
+
+.menu-text {
+  flex: 1;
+}
+
+.menu-text small {
+  display: block;
+  color: var(--ink-2);
+  font-size: 0.8125rem;
+}
+
+.menu-item.danger,
+.menu-item.danger .menu-icon {
+  color: var(--danger);
+}
+
+.composer .menu {
+  width: 16rem;
+}
+
+.composer .menu-item {
+  min-height: 2.75rem;
+}
+
+.compose-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.6rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.compose-options li {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding-left: 0.6rem;
+  border-radius: 999px;
+  background: var(--accent-tint);
+  color: var(--accent);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.compose-options button {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: inherit;
+}
+
 .compose-status {
-  margin-left: auto;
+  flex: 1;
   color: var(--ink-2);
   font-size: 0.8125rem;
   white-space: nowrap;
@@ -2947,6 +3027,24 @@ label,
   background: var(--panel);
 }
 
+.insert-tools,
+.format-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.1rem;
+}
+
+.insert-tools {
+  margin-right: 0.35rem;
+  padding-right: 0.35rem;
+  border-right: 1px solid var(--line);
+}
+
+.format-toggle {
+  display: none;
+}
+
 .fmt-letter {
   font-size: 0.95rem;
   font-family: Georgia, serif;
@@ -3064,19 +3162,58 @@ label,
   }
 
   .composer-fields,
+  .compose-options,
   .compose-files {
     padding-inline: 1rem;
+  }
+
+  /* Los menús, pegados al borde de la pantalla y no a su botón: si no, se salen por la izquierda. */
+  .composer .menu-anchor {
+    position: static;
+  }
+
+  .composer .menu {
+    right: 0.5rem;
+    top: calc(100% - 0.2rem);
   }
 
   .format-bar {
     top: calc(3.5rem + env(safe-area-inset-top));
     border-inline: 0;
     border-radius: 0;
+    padding-inline: 0.5rem;
+  }
+
+  .insert-tools {
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .format-toggle {
+    display: flex;
+    margin-left: auto;
+  }
+
+  .format-tools {
+    display: none;
+    width: 100%;
+    padding-top: 0.25rem;
     overflow-x: auto;
     flex-wrap: nowrap;
   }
 
+  .format-tools.open {
+    display: flex;
+  }
+
+  .format-tools > * {
+    flex: none;
+  }
+
   .editor-frame {
+    min-height: max(260px, calc(100dvh - 23rem));
     border: 0;
     border-radius: 0;
   }
@@ -3448,16 +3585,13 @@ label,
 
 /* OpenPGP (PGP/MIME): insignias, avisos y ajustes */
 
-/* Relleno, también con el puntero encima: recién pulsado, el gris de :hover escondería que ya está activado. */
+/* También con el puntero encima: recién pulsado, el gris de :hover escondería que ya está activado. Sin relleno: ese es
+   solo para la acción principal. */
 .tool.active,
 .tool.active:hover:not(:disabled) {
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--accent-tint);
+  color: var(--accent);
   font-weight: 600;
-}
-
-.tool.active .icon {
-  color: inherit;
 }
 
 .pgp-banner {
