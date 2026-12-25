@@ -566,7 +566,7 @@ function ComposerForm({ spec, accounts, tracking, start, onClose, onSend, onDraf
         </button>
         <button
           type="button"
-          className={`tool ${pgpSign ? "on pgp-active" : ""}`}
+          className={`tool ${pgpSign ? "active" : ""}`}
           aria-pressed={pgpSign}
           disabled={!pgpInfo.available}
           title={pgpInfo.available ? (pgpSign ? "Firma PGP/MIME activada" : "Firmar este correo con PGP") : "Configura una clave PGP para esta cuenta en Ajustes › PGP"}
@@ -577,7 +577,7 @@ function ComposerForm({ spec, accounts, tracking, start, onClose, onSend, onDraf
         </button>
         <button
           type="button"
-          className={`tool ${pgpEncrypt ? "on pgp-active" : ""}`}
+          className={`tool ${pgpEncrypt ? "active" : ""}`}
           aria-pressed={pgpEncrypt}
           title={pgpEncrypt ? "Cifrado PGP/MIME activado" : "Cifrar este correo con PGP"}
           onClick={() => setPgpEncrypt((v) => !v)}
@@ -588,13 +588,13 @@ function ComposerForm({ spec, accounts, tracking, start, onClose, onSend, onDraf
         {tracking?.enabled && (
           <button
             type="button"
-            className={`tool ${track ? "on pgp-active" : ""}`}
+            className={`tool ${track ? "active" : ""}`}
             aria-pressed={track}
             disabled={pgpEncrypt}
             title={pgpEncrypt ? "Un correo cifrado no lleva seguimiento" : track ? "Sabrás si lo abren" : "Saber si abren este correo"}
             onClick={() => setTrackChoice(!track)}
           >
-            <Icon name="eye" />
+            <Icon name={track ? "eye" : "eyeOff"} />
             <span>Seguir</span>
           </button>
         )}

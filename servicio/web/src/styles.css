@@ -3433,10 +3433,16 @@ label,
 
 /* OpenPGP (PGP/MIME): insignias, avisos y ajustes */
 
-.tool.pgp-active {
-  background: var(--accent-tint);
-  color: var(--accent);
+/* Relleno, también con el puntero encima: recién pulsado, el gris de :hover escondería que ya está activado. */
+.tool.active,
+.tool.active:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-ink);
   font-weight: 600;
+}
+
+.tool.active .icon {
+  color: inherit;
 }
 
 .pgp-banner {
