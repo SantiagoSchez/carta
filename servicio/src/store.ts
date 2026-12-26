@@ -102,8 +102,10 @@ export interface Snooze {
   at: number;
   /** La fecha del último correo que tenía al posponerla: uno posterior la devuelve antes. */
   last: number;
-  /** Ya ha vuelto a la bandeja. */
+  /** Ya ha vuelto a la bandeja: está arriba hasta que se lea. */
   back: boolean;
+  /** false: ha vuelto, pero aún no se ha marcado como no leída (que esté leída no dice nada). */
+  marked?: boolean;
 }
 
 /** Cuántos correos hay sin leer (folders, views, labels) y en total (totalFolders, totals, totalLabels). */

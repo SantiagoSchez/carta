@@ -67,7 +67,7 @@
 - **Imágenes de fuera bloqueadas** hasta que las pides: una vez, siempre para ese remitente o para todo su dominio.
 - **Carpetas**: mueve conversaciones entre ellas, crea las que te falten, borra las que te sobren y mira de un vistazo cuántos correos hay sin leer, o en total, en cada una.
 - **Todo el historial a mano**: Carta guarda los últimos 90 días y, al final de cada lista, trae más antiguos del servidor cuando se los pides.
-- **Posponer**: una conversación sale de la bandeja y vuelve arriba y sin leer a la hora que elijas, o antes si te responden.
+- **Posponer**: una conversación sale de la bandeja y vuelve arriba y sin leer a la hora que elijas, o antes si te responden. Al leerla, va a su sitio por su fecha.
 - **Correo no deseado** con memoria: al marcar un correo, los siguientes de ese remitente van a su sitio.
 - **Deshacer** al archivar, eliminar, mover o marcar como no deseado. También se puede imprimir, y ver o descargar el `.eml`.
 

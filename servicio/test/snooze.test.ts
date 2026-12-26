@@ -29,7 +29,12 @@ let ctx: PwaContext;
 let marked: string[];
 let current: Snoozer | undefined;
 
-function open(markUnread = async (_: PwaContext, m: StoredMessage): Promise<unknown> => marked.push(m.messageId!)): Snoozer {
+const setSeen = (m: StoredMessage, seen: boolean) => ctx.store.updateFlags(m.account, m.folder, [{ ...get(m), seen }]);
+const mark = async (_: PwaContext, m: StoredMessage): Promise<unknown> => {
+  setSeen(m, false);
+  return marked.push(m.messageId!);
+};
+function open(markUnread = mark): Snoozer {
   current?.stop();
   ctx.prefs = new Prefs(dir);
   ctx.store.setSnoozes(ctx.prefs.snoozes());
@@ -82,6 +87,22 @@ describe("posponer", () => {
     expect(inbox.map((c) => !!c.returnedAt)).toEqual([true, false, false]);
   });
 
+  it("al leerla después de volver, va a su sitio por su fecha", async () => {
+    open().snooze(get(old), NOW + HOUR);
+    await vi.advanceTimersByTimeAsync(2 * HOUR);
+    const top = ctx.store.list({ view: "inbox" })[0]!;
+    // Mientras está arriba, la fecha que lleva es la del correo.
+    expect([top.subject, top.date]).toEqual(["Presupuesto", new Date(old.date).toISOString()]);
+    open();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(subjects("inbox")[0]).toBe("Presupuesto");
+    expect(marked).toEqual(["<a@x>"]);
+    setSeen(old, true);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(subjects("inbox")[0]).toBe("Reciente");
+    expect(ctx.prefs.snoozes()).toEqual([]);
+  });
+
   it("vale para Gmail y sobrevive a un reinicio, aunque su hora pase con el servidor parado", async () => {
     open().snooze(get(gmail), NOW + HOUR);
     expect(subjects("inbox")).toEqual(["Reciente", "Presupuesto"]);
@@ -121,9 +142,11 @@ describe("posponer", () => {
     let fail = true;
     open(async (_, m) => {
       if (fail) throw new Error("sin conexión");
-      marked.push(m.messageId!);
+      return mark(_, m);
     }).snooze(get(old), NOW + HOUR);
     await vi.advanceTimersByTimeAsync(HOUR + 100);
+    // Aún consta como leída, pero nadie la ha leído: sigue arriba.
+    await vi.advanceTimersByTimeAsync(1000);
     expect(subjects("inbox")[0]).toBe("Presupuesto");
     expect(marked).toEqual([]);
     fail = false;

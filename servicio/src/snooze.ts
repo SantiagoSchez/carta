@@ -1,6 +1,7 @@
 // Conversaciones pospuestas: salen de la bandeja de entrada de Carta y vuelven a su hora, arriba y sin leer. Solo es cosa de
 // Carta: en el servidor de correo no se mueven, y otros programas las siguen viendo en la bandeja. Se guardan en las
-// preferencias, con un Message-ID de la conversación. Si llega una respuesta antes de la hora, vuelven con ella.
+// preferencias, con un Message-ID de la conversación. Si llega una respuesta antes de la hora, vuelven con ella. Al leerlas
+// después de volver, van a su sitio por la fecha del correo.
 
 import type { Snooze, StoredMessage } from "./store.js";
 import { setFlags, type PwaContext } from "./pwa.js";
@@ -11,7 +12,7 @@ const DAY = 24 * 60 * MINUTE;
 const MAX_AHEAD = 366 * DAY;
 /** Las esperas para volver a intentar marcarla como no leída si no se llega al servidor de correo. */
 const RETRIES = [MINUTE, 5 * MINUTE];
-/** Lo que se recuerda que ha vuelto, para mantenerla en su sitio de la lista. */
+/** Lo que se mantiene arriba una que ha vuelto y no se lee. */
 const REMEMBER = 90 * DAY;
 
 export interface SnoozerDeps {
@@ -34,14 +35,16 @@ export class Snoozer {
     this.running = true;
     this.ctx.store.subscribe(() => {
       // Mientras se sincroniza hay muchos avisos seguidos: se mira una vez.
-      if (!this.running || this.checking || !this.ctx.prefs.snoozes().some((s) => !s.back)) return;
+      if (!this.running || this.checking || !this.ctx.prefs.snoozes().length) return;
       this.checking = setTimeout(() => {
         this.checking = undefined;
-        this.checkReplies();
+        this.check();
       }, 500);
       this.checking.unref();
     });
-    this.checkReplies();
+    // Las que volvieron justo antes de parar el servidor, sin llegar a marcarse.
+    for (const s of this.ctx.prefs.snoozes()) if (s.back && s.marked === false) this.unread.set(`${s.account} ${s.messageId}`, { snooze: s, next: 0, attempts: 0 });
+    this.check();
     this.tick();
   }
 
@@ -88,17 +91,17 @@ export class Snoozer {
     return !m.draft && (use === "\\Inbox" || (use === "\\All" && m.labels.includes("\\Inbox")));
   }
 
-  /** Las que tienen una respuesta de otra persona posterior a posponerlas: vuelven ya, con ella. */
-  private checkReplies(): void {
+  /** Quita las que ya no hacen falta: las que tienen una respuesta de otra persona posterior a posponerlas (vuelven ya, con
+   *  ella) y las que han vuelto y ya se han leído, aquí o en otro programa. */
+  private check(): void {
     const list = this.ctx.prefs.snoozes();
     const own = new Set(this.ctx.settings.accounts.map((a) => a.address.toLowerCase()));
-    const left = list.filter(
-      (s) =>
-        s.back ||
-        !this.ctx.store
-          .threadOf(s.account, s.messageId)
-          .some((m) => m.date > s.last && !m.reaction && !own.has(m.from?.address.toLowerCase() ?? "") && this.inInbox(m)),
-    );
+    const left = list.filter((s) => {
+      if (s.back && s.marked === false) return true;
+      const inbox = this.ctx.store.threadOf(s.account, s.messageId).filter((m) => this.inInbox(m));
+      if (s.back) return !inbox.at(-1)?.seen;
+      return !inbox.some((m) => m.date > s.last && !m.reaction && !own.has(m.from?.address.toLowerCase() ?? ""));
+    });
     if (left.length !== list.length) this.save(left);
   }
 
@@ -122,7 +125,7 @@ export class Snoozer {
         const thread = this.ctx.store.threadOf(s.account, s.messageId);
         // Se archivó, se movió o se borró mientras tanto: no hay nada que devolver. Si no está en la copia, puede que se esté bajando otra vez.
         if (thread.length && !thread.some((m) => this.inInbox(m))) continue;
-        const back = { ...s, back: true };
+        const back = { ...s, back: true, marked: false };
         next.push(back);
         this.unread.set(`${s.account} ${s.messageId}`, { snooze: back, next: now, attempts: 0 });
       }
@@ -144,7 +147,12 @@ export class Snoozer {
       const last = inbox[inbox.length - 1];
       if (!last) throw new Error("no está en la copia");
       if (last.seen) await (this.deps.markUnread ?? ((ctx, m) => setFlags(ctx, [m], "\\Seen", false)))(this.ctx, last);
-      if (this.unread.get(key) === u) this.unread.delete(key);
+      if (this.unread.get(key) === u) {
+        this.unread.delete(key);
+        // Desde ahora, si está leída es que se ha leído.
+        const { account, messageId } = u.snooze;
+        this.save(this.ctx.prefs.snoozes().map((s) => (s.account === account && s.messageId === messageId ? { ...s, marked: true } : s)));
+      }
     } catch (err) {
       const wait = RETRIES[u.attempts++];
       console.error(`Ha vuelto una conversación pospuesta, pero no se ha podido marcar como no leída: ${(err as Error).message}`);

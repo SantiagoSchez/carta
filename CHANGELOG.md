@@ -6,7 +6,7 @@ De la versión más reciente a la más antigua. Las versiones siguen [SemVer](ht
 
 ### Añadido
 
-- Posponer una conversación: sale de la bandeja de entrada y vuelve arriba y sin leer el día y a la hora que elijas, o antes si te responden. Desde la lista, el lector, la tecla B o deslizando (se elige en Ajustes). En «Pospuestos», en la barra lateral, se ven las que faltan por volver, y se puede cambiar su hora o devolverlas ya. Solo es cosa de Carta: en Outlook o Gmail siguen en la bandeja.
+- Posponer una conversación: sale de la bandeja de entrada y vuelve arriba y sin leer el día y a la hora que elijas, o antes si te responden. Al leerla, va a su sitio por su fecha. Desde la lista, el lector, la tecla B o deslizando (se elige en Ajustes). En «Pospuestos», en la barra lateral, se ven las que faltan por volver, y se puede cambiar su hora o devolverlas ya. Solo es cosa de Carta: en Outlook o Gmail siguen en la bandeja.
 
 ## 1.1.0 - 2026-12-25
 
