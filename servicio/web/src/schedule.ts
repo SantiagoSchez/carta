@@ -1,4 +1,4 @@
-// Las horas de un envío programado: las que se ofrecen y cómo se dicen. Todo en la hora de este dispositivo.
+// Las horas de un envío programado o de una conversación pospuesta: las que se ofrecen y cómo se dicen. Todo en la hora de este dispositivo.
 
 const clock = new Intl.DateTimeFormat("es-ES", { hour: "numeric", minute: "2-digit" });
 const day = new Intl.DateTimeFormat("es-ES", { weekday: "long", day: "numeric", month: "long" });

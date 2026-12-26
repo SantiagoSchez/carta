@@ -15,6 +15,7 @@ import { captureConsole } from "./logbuf.js";
 import { createMcpServer, type Context } from "./mcp.js";
 import { searchMessages } from "./messages.js";
 import { Scheduled } from "./scheduled.js";
+import { Snoozer } from "./snooze.js";
 import { FileSecretStore } from "./secrets.js";
 import { Prefs } from "./prefs.js";
 import { Store } from "./store.js";
@@ -80,7 +81,8 @@ async function main(argv: string[]) {
       const store = new Store(join(cacheDir(), "mail.db"));
       const prefs = new Prefs(dir);
       store.setPins(prefs.pins());
-      const server: ServerContext = { ...ctx, store, prefs, syncer: undefined!, scheduled: undefined!, auth: new Auth(dir, secrets), updates: new UpdateChecker(dir, { branch: process.env.DEPLOY_BRANCH }) };
+      store.setSnoozes(prefs.snoozes());
+      const server: ServerContext = { ...ctx, store, prefs, syncer: undefined!, scheduled: undefined!, snoozer: undefined!, auth: new Auth(dir, secrets), updates: new UpdateChecker(dir, { branch: process.env.DEPLOY_BRANCH }) };
       // La sincronización lee las cuentas de server.settings, que cambian al guardarlas desde la API.
       server.syncer = new Syncer({ store, secrets, settings: () => server.settings, prefs });
       const pixel = trackingConfig();
@@ -92,9 +94,11 @@ async function main(argv: string[]) {
           .listen(pixel.port, pixel.host, () => console.log(`Imagen de seguimiento en http://${pixel.host}:${pixel.port}, pública en ${pixel.url}`));
       }
       server.scheduled = new Scheduled(server);
+      server.snoozer = new Snoozer(server);
       enableSessions();
       server.updates.start();
       server.scheduled.start();
+      server.snoozer.start();
       startHttp(server, { mcpToken, adminToken, commit: process.env.DEPLOY_COMMIT ?? "dev" });
       if (process.env.MAIL_SYNC !== "off") {
         server.syncer.start();
@@ -104,7 +108,10 @@ async function main(argv: string[]) {
         server.syncer.subscribe(() => watcher.reconcile());
       }
       // docker stop espera 10 s: se deja terminar el correo programado que esté saliendo.
-      const stop = () => void server.scheduled.stop(8_000).then(() => process.exit(0));
+      const stop = () => {
+        server.snoozer.stop();
+        void server.scheduled.stop(8_000).then(() => process.exit(0));
+      };
       process.on("SIGTERM", stop);
       process.on("SIGINT", stop);
       return;

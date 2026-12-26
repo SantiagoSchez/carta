@@ -94,6 +94,18 @@ export interface Pin {
   messageId: string;
 }
 
+/** Una conversación pospuesta (ver snooze.ts), por el Message-ID de uno de sus correos. */
+export interface Snooze {
+  account: string;
+  messageId: string;
+  /** Cuándo vuelve, o cuándo ha vuelto. */
+  at: number;
+  /** La fecha del último correo que tenía al posponerla: uno posterior la devuelve antes. */
+  last: number;
+  /** Ya ha vuelto a la bandeja. */
+  back: boolean;
+}
+
 /** Cuántos correos hay sin leer (folders, views, labels) y en total (totalFolders, totals, totalLabels). */
 export interface AccountCounts {
   folders: Record<string, number>;
@@ -113,6 +125,8 @@ export const VIEWS = {
   trash: { special: "\\Trash", label: null },
   junk: { special: "\\Junk", label: null },
   flagged: { special: null, label: null },
+  // Lo de la bandeja de entrada que está pospuesto, que en ella no sale.
+  snoozed: { special: "\\Inbox", label: "\\Inbox" },
 } as const;
 export type View = keyof typeof VIEWS;
 
@@ -182,6 +196,10 @@ export interface ConversationSummary extends MessageSummary {
   count: number;
   unreadCount: number;
   pinned: boolean;
+  /** Pospuesta: cuándo vuelve a la bandeja de entrada. */
+  snoozedUntil: string | null;
+  /** En la bandeja de entrada, cuándo ha vuelto tras posponerla, si no ha llegado nada después. */
+  returnedAt: string | null;
   /** Quién escribe en el hilo, del primero al último, sin repetir. */
   participants: Address[];
   /** Respondida: algún correo tiene \Answered, o hay un correo mío (no borrador) después del primero del hilo. */
@@ -265,7 +283,18 @@ CREATE TABLE IF NOT EXISTS pins (
   message_id TEXT NOT NULL,
   PRIMARY KEY (account, message_id)
 );
+CREATE TABLE IF NOT EXISTS snoozes (
+  account TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  back INTEGER NOT NULL,
+  PRIMARY KEY (account, message_id)
+);
 `;
+
+/** El correo m es de una conversación pospuesta que aún no ha vuelto. */
+const SNOOZED = `(m.account, m.thread_id) IN (
+  SELECT x.account, x.thread_id FROM snoozes s JOIN messages x ON x.account = s.account AND x.message_id = s.message_id WHERE s.back = 0)`;
 
 type Row = Record<string, unknown> & { rowid: number };
 
@@ -492,6 +521,25 @@ export class Store {
     this.changed();
   }
 
+  // Pospuestos (como los fijados: los guarda el servicio en /data)
+
+  setSnoozes(list: Snooze[]): void {
+    this.db.transaction(() => {
+      this.db.prepare("DELETE FROM snoozes").run();
+      const ins = this.db.prepare("INSERT OR REPLACE INTO snoozes (account, message_id, at, back) VALUES (?, ?, ?, ?)");
+      for (const s of list) ins.run(s.account, s.messageId, s.at, +s.back);
+    })();
+    this.changed();
+  }
+
+  /** Cuándo vuelve la conversación de ese correo, si está pospuesta. */
+  snoozedUntil(m: StoredMessage): string | null {
+    const r = this.db
+      .prepare("SELECT max(s.at) AS at FROM messages x JOIN snoozes s ON s.account = x.account AND s.message_id = x.message_id WHERE x.account = ? AND x.thread_id = ? AND s.back = 0")
+      .get(m.account, m.threadId) as { at: number | null };
+    return r.at === null ? null : new Date(r.at).toISOString();
+  }
+
   // Correos
 
   uids(account: string, folder: string): number[] {
@@ -616,6 +664,15 @@ export class Store {
     return (this.db.prepare("SELECT * FROM messages WHERE account = ? AND thread_id = ? ORDER BY date ASC").all(m.account, m.threadId) as Row[]).map(toMessage);
   }
 
+  /** Todas las copias del hilo al que pertenece ese Message-ID. */
+  threadOf(account: string, messageId: string): StoredMessage[] {
+    return (
+      this.db
+        .prepare("SELECT * FROM messages WHERE account = @account AND thread_id IN (SELECT thread_id FROM messages WHERE account = @account AND message_id = @messageId) ORDER BY date ASC")
+        .all({ account, messageId }) as Row[]
+    ).map(toMessage);
+  }
+
   /** Resúmenes del hilo (compatibilidad con la primera versión de la API). */
   thread(m: StoredMessage): MessageSummary[] {
     return this.conversation(m).map(summary);
@@ -656,6 +713,9 @@ export class Store {
           params.push(v.label);
         }
         where.push(`(${alts.join(" OR ")})`);
+        if (q.view === "snoozed") where.push(SNOOZED);
+        // Al buscar en la bandeja sí salen: lo pospuesto también se tiene que poder encontrar.
+        else if (q.view === "inbox" && !q.q) where.push(`NOT ${SNOOZED}`);
       }
     }
     const search = q.q ? parseSearch(q.q) : null;
@@ -690,12 +750,20 @@ export class Store {
     const limit = Math.min(Math.max(q.limit ?? 50, 1), 200);
     const offset = Math.max(q.offset ?? 0, 0);
     const dir = q.ascending ? "ASC" : "DESC";
+    const inbox = q.view === "inbox" && !q.q;
+    const snoozeAt = (back: 0 | 1) =>
+      `(SELECT max(s.at) FROM messages x JOIN snoozes s ON s.account = x.account AND s.message_id = x.message_id
+                WHERE x.account = r.account AND x.thread_id = r.thread_id AND s.back = ${back})`;
     const order =
       q.sort === "from"
         ? `lower(coalesce(nullif(json_extract(r.from_json, '$.name'), ''), json_extract(r.from_json, '$.address'), '')) ${q.ascending === false ? "DESC" : "ASC"}, r.date DESC`
         : q.sort === "subject"
           ? `lower(r.subject) ${q.ascending === false ? "DESC" : "ASC"}, r.date DESC`
-          : `r.date ${dir}`;
+          : q.view === "snoozed"
+            ? "snoozed_at ASC"
+            : inbox
+              ? `max(r.date, coalesce(back_at, 0)) ${dir}`
+              : `r.date ${dir}`;
     const threads = q.threads ?? true;
     const partition = threads ? "m.account, m.thread_id" : "m.rowid";
     const sql = `
@@ -710,6 +778,7 @@ export class Store {
         ${threads ? "(SELECT count(*) FROM messages x WHERE x.account = r.account AND x.thread_id = r.thread_id AND x.seen = 0)" : "(1 - r.seen)"} AS unread_total,
         EXISTS (SELECT 1 FROM messages x JOIN pins p ON p.account = x.account AND p.message_id = x.message_id
                 WHERE x.account = r.account AND x.thread_id = r.thread_id) AS is_pinned,
+        ${snoozeAt(0)} AS snoozed_at, ${snoozeAt(1)} AS back_at,
         ${
           threads
             ? `(EXISTS (SELECT 1 FROM messages x WHERE x.account = r.account AND x.thread_id = r.thread_id AND x.answered = 1)
@@ -733,7 +802,7 @@ export class Store {
                 OR EXISTS (SELECT 1 FROM folders f WHERE f.account = r.account AND f.path = r.folder AND f.special_use = '\\Drafts'))`
         } AS has_draft
       FROM ranked r WHERE r.rn = 1
-      ORDER BY is_pinned DESC, ${order}
+      ORDER BY ${q.view === "snoozed" ? "" : "is_pinned DESC, "}${order}
       LIMIT ${limit} OFFSET ${offset}`;
     if (threads) params.push(me);
     const rows = this.db.prepare(sql).all(...params) as Row[];
@@ -828,6 +897,8 @@ export class Store {
         unreadCount: r.unread_total as number,
         unread: (r.unread_total as number) > 0,
         pinned: !!r.is_pinned,
+        snoozedUntil: r.snoozed_at ? new Date(r.snoozed_at as number).toISOString() : null,
+        returnedAt: inbox && (r.back_at as number | null ?? 0) > m.date ? new Date(r.back_at as number).toISOString() : null,
         participants: people,
         replied: !!r.is_replied,
         hasDraft: !!r.has_draft,
@@ -866,7 +937,10 @@ export class Store {
              OR (@label IS NOT NULL AND EXISTS (SELECT 1 FROM folders f WHERE f.account = m.account AND f.path = m.folder AND f.special_use = '\\All')
                  AND EXISTS (SELECT 1 FROM json_each(m.labels) WHERE value = @label))`;
       const params = view === "flagged" ? {} : { special: v.special, label: v.label };
-      const rows = this.db.prepare(`SELECT m.account, ${N} FROM messages m WHERE ${where} GROUP BY m.account`).all(params) as Omit<Counted, "key">[];
+      const snoozed = view === "snoozed" ? `AND ${SNOOZED}` : view === "inbox" ? `AND NOT ${SNOOZED}` : "";
+      // De las pospuestas se dice cuántas conversaciones hay.
+      const n = view === "snoozed" ? "count(DISTINCT m.thread_id) AS total, 0 AS unread" : N;
+      const rows = this.db.prepare(`SELECT m.account, ${n} FROM messages m WHERE (${where}) ${snoozed} GROUP BY m.account`).all(params) as Omit<Counted, "key">[];
       add(rows.map((r) => ({ ...r, key: view })), "views", "totals");
     }
     return out;

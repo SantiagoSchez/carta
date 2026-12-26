@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Address, type ConversationSummary, type MailboxAccount, type ThreadMessageSummary } from "./api";
 import { accountColor, avatarColor, dateGroup, initials, longDate, shortDate, who } from "./format";
 import { Icon, type IconName } from "./Icon";
-import { accountLabel, folderName } from "./names";
+import { accountLabel, folderName, inInbox } from "./names";
 import { href, type Route } from "./route";
 import { activeFilters, matchesConversation, NO_FILTERS, type Filters } from "./useMessageList";
+import { when } from "./schedule";
 import { swipeLook, useSwipe, type SwipeAction } from "./swipe";
 
 interface Props {
@@ -29,6 +30,8 @@ interface Props {
   onRemove: (id: string, kind: "trash" | "archive") => Promise<void>;
   /** Abre «Mover a…» para la conversación. */
   onMove: (c: ConversationSummary) => void;
+  /** Abre «Posponer» para la conversación. */
+  onSnooze: (c: ConversationSummary) => void;
   /** Acciones que aquí no tienen sentido: eliminar en la papelera, archivar en el archivo. */
   unavailable: SwipeAction[];
   onCompose: () => void;
@@ -194,7 +197,9 @@ export function MessageList(p: Props) {
   const byId = new Map(p.accounts.map((a) => [a.id, a]));
   const scope = route.account ? byId.get(route.account) : undefined;
   const sent = route.view === "sent" || route.view === "drafts";
-  const grouped = filters.sort === "date";
+  // Las pospuestas van por la hora a la que vuelven.
+  const grouped = filters.sort === "date" && (route.view !== "snoozed" || !!route.q);
+  const canSnooze = (c: ConversationSummary) => inInbox(p.accounts, c) || !!c.messages?.some((m) => inInbox(p.accounts, { ...m, account: c.account }));
   const nFilters = activeFilters(filters);
 
   useEffect(() => setQuery(route.q ?? ""), [route.q]);
@@ -257,7 +262,7 @@ export function MessageList(p: Props) {
   const groups = useMemo(() => {
     const out: { name: string; items: ConversationSummary[] }[] = [];
     for (const c of p.items) {
-      const name = !grouped ? "" : c.pinned ? "Fijados" : dateGroup(c.date);
+      const name = !grouped ? "" : c.pinned ? "Fijados" : dateGroup(c.returnedAt ?? c.date);
       const last = out[out.length - 1];
       if (last && last.name === name) last.items.push(c);
       else out.push({ name, items: [c] });
@@ -278,6 +283,7 @@ export function MessageList(p: Props) {
     if (action === "pin") void quick(c, "pinned");
     else if (action === "flag") void quick(c, "flagged");
     else if (action === "trash" || action === "archive") void p.onRemove(c.id, action);
+    else if (action === "snooze") p.onSnooze(c);
     else if (action === "read") {
       const unread = !c.unread;
       p.patch(c.id, { unread, unreadCount: unread ? 1 : 0 });
@@ -336,7 +342,7 @@ export function MessageList(p: Props) {
 
       {p.error && <p className="list-note error">{p.error}</p>}
       {!p.loading && !p.error && p.items.length === 0 && (
-        <p className="list-note">{route.q ? `Nada coincide con «${route.q}» en los correos que hay en Carta.` : nFilters ? "Ningún correo pasa los filtros." : p.older ? "No hay correos recientes aquí." : "No hay correos aquí."}</p>
+        <p className="list-note">{route.q ? `Nada coincide con «${route.q}» en los correos que hay en Carta.` : nFilters ? "Ningún correo pasa los filtros." : route.view === "snoozed" ? "No hay nada pospuesto." : p.older ? "No hay correos recientes aquí." : "No hay correos aquí."}</p>
       )}
 
       {groups.map((g, gi) => {
@@ -373,8 +379,9 @@ export function MessageList(p: Props) {
                     acc={byId.get(c.account)}
                     from={people(c, sent, p.accounts)}
                     lead={sent ? c.to[0] : c.from}
-                    right={can(swipe.right)}
-                    left={can(swipe.left)}
+                    right={swipe.right === "snooze" && !canSnooze(c) ? "none" : can(swipe.right)}
+                    left={swipe.left === "snooze" && !canSnooze(c) ? "none" : can(swipe.left)}
+                    canSnooze={canSnooze(c)}
                     canTrash={can("trash") !== "none"}
                     onMove={c.draft || route.view === "drafts" ? undefined : () => p.onMove(c)}
                     expanded={expandedId === c.id}
@@ -428,6 +435,7 @@ interface RowProps {
   right: SwipeAction;
   left: SwipeAction;
   canTrash: boolean;
+  canSnooze: boolean;
   onMove?: () => void;
   expanded: boolean;
   onToggleExpand: () => void;
@@ -440,7 +448,7 @@ interface RowProps {
  * deslizarla hacia un lado hace la acción elegida en Ajustes, Gestos. El anillo del avatar es el color de la cuenta.
  * Si el hilo tiene más de un correo, se puede desplegar como en Outlook para ver cada mensaje debajo.
  */
-function Row({ c, route, go, activeId, onSelect, acc, from, lead, right, left, canTrash, onMove, expanded, onToggleExpand, onExpand, onRun }: RowProps) {
+function Row({ c, route, go, activeId, onSelect, acc, from, lead, right, left, canTrash, canSnooze, onMove, expanded, onToggleExpand, onExpand, onRun }: RowProps) {
   const drag = useRef<{ x: number; y: number; horizontal?: boolean; dx: number; armed: boolean } | null>(null);
   const [dx, setDx] = useState<number | null>(null);
   const [leaving, setLeaving] = useState(0);
@@ -569,12 +577,23 @@ function Row({ c, route, go, activeId, onSelect, acc, from, lead, right, left, c
                 <span className="subject-text">{c.subject || "(sin asunto)"}</span>
                 <time dateTime={c.date}>{shortDate(c.date)}</time>
               </span>
+              {c.snoozedUntil && (
+                <span className="row-snoozed">
+                  <Icon name="clock" size={14} />
+                  <span>Vuelve {when(new Date(c.snoozedUntil))}</span>
+                </span>
+              )}
               <span className="row-bottom">
                 <span className="row-snippet">{c.snippet}</span>
                 <span className="row-icons">
                   {c.pgp === "encrypted" && <Icon name="lock" size={15} label="Cifrado con PGP" />}
                   {c.pgp === "signed" && <Icon name="shieldCheck" size={15} label="Firmado con PGP" />}
                   {c.hasAttachments && <Icon name="clip" size={15} label="Con adjuntos" />}
+                  {c.returnedAt && (
+                    <span className="pin-mark" title={`Pospuesta: ha vuelto ${longDate(c.returnedAt)}`}>
+                      <Icon name="clock" size={15} label="Ha vuelto tras posponerla" />
+                    </span>
+                  )}
                   {c.pinned && (
                     <span className="pin-mark">
                       <Icon name="pin" size={15} label="Fijada" />
@@ -591,6 +610,11 @@ function Row({ c, route, go, activeId, onSelect, acc, from, lead, right, left, c
           </a>
         </div>
         <span className="row-actions">
+          {canSnooze && (
+            <button className="icon-button small" onClick={() => onRun("snooze")} aria-label={c.snoozedUntil ? "Cambiar la hora" : "Posponer"} title={c.snoozedUntil ? "Cambiar la hora" : "Posponer"}>
+              <Icon name="clock" size={16} />
+            </button>
+          )}
           <button className="icon-button small" onClick={() => onRun("pin")} aria-label={c.pinned ? "Soltar" : "Fijar arriba"} title={c.pinned ? "Soltar" : "Fijar arriba"}>
             <Icon name="pin" size={16} filled={c.pinned} />
           </button>

@@ -4,9 +4,10 @@ import { EmlDialog } from "./EmlDialog";
 import { accountColor, avatarColor, bytes, initials, longDate, shortDate, who } from "./format";
 import { Icon } from "./Icon";
 import { MailFrame, PlainText, prepareHtml } from "./MailFrame";
-import { accountLabel, isSpecial } from "./names";
+import { accountLabel, inInbox, isSpecial } from "./names";
 import { printMessages } from "./print";
 import type { Route } from "./route";
+import { when } from "./schedule";
 import { ActionButtons, type TwbAction } from "./TwbActions";
 import { TwbDialog } from "./TwbDialog";
 
@@ -22,6 +23,10 @@ interface Props {
   onRemove: (id: string, kind: "trash" | "archive" | "junk" | "not-junk") => Promise<void>;
   /** Abre «Mover a…» para la conversación. */
   onMove: (c: { id: string; account: string; folder: string }) => void;
+  /** Abre «Posponer» para la conversación. */
+  onSnooze: (c: { id: string; snoozedUntil: string | null }) => void;
+  /** La devuelve ya a la bandeja de entrada. */
+  onUnsnooze: (id: string) => Promise<void>;
   /** Abre el editor: «reply:<id>», «replyall:<id>», «forward:<id>», «draft:<id>». */
   onCompose: (spec: string) => void;
   /** Envía un borrador directamente, sin abrir el editor. */
@@ -41,7 +46,7 @@ interface Props {
 
 const enc = encodeURIComponent;
 
-export function Reader({ route, go, accounts, version, patch, remove, reload, onRemove, onMove, onCompose, onSendDraft, pendingDrafts, twb, twbActions, say, jump, onActiveChange }: Props) {
+export function Reader({ route, go, accounts, version, patch, remove, reload, onRemove, onMove, onSnooze, onUnsnooze, onCompose, onSendDraft, pendingDrafts, twb, twbActions, say, jump, onActiveChange }: Props) {
   const id = route.m;
   const paneRef = useRef<HTMLElement>(null);
   const [detail, setDetail] = useState<MessageDetail | null>(null);
@@ -357,6 +362,7 @@ export function Reader({ route, go, accounts, version, patch, remove, reload, on
   const inArchive = detail ? isSpecial(accounts, detail.account, detail.folder, "\\Archive") : false;
   const inSent = detail ? isSpecial(accounts, detail.account, detail.folder, "\\Sent") || (detail.labels.includes("\\Sent") && !detail.labels.includes("\\Inbox")) : false;
   const inDrafts = detail ? detail.draft || isSpecial(accounts, detail.account, detail.folder, "\\Drafts") : false;
+  const canSnooze = !!detail?.conversation.some((m) => inInbox(accounts, m));
   const close = () => go({ ...route, m: undefined });
 
   async function act(label: string, fn: () => Promise<void>) {
@@ -450,6 +456,12 @@ export function Reader({ route, go, accounts, version, patch, remove, reload, on
                 <button className="tool secondary-tool" title="Archivar" onClick={() => void onRemove(detail.id, "archive")} disabled={busy}>
                   <Icon name="archive" />
                   <span>Archivar</span>
+                </button>
+              )}
+              {canSnooze && (
+                <button className={`tool secondary-tool ${detail.snoozedUntil ? "on" : ""}`} title={detail.snoozedUntil ? "Cambiar la hora" : "Posponer"} onClick={() => onSnooze(detail)} disabled={busy}>
+                  <Icon name="clock" />
+                  <span>{detail.snoozedUntil ? "Pospuesta" : "Posponer"}</span>
                 </button>
               )}
               {!inDrafts && (
@@ -583,6 +595,16 @@ export function Reader({ route, go, accounts, version, patch, remove, reload, on
               </p>
             )}
           </header>
+          {canSnooze && detail.snoozedUntil && (
+            <div className="junk-banner snoozed-banner" role="status">
+              <Icon name="clock" size={18} />
+              <p>Pospuesta: vuelve a la bandeja de entrada {when(new Date(detail.snoozedUntil))}, o antes si te responden.</p>
+              <button className="secondary" disabled={busy} onClick={() => void onUnsnooze(detail.id)}>
+                <Icon name="inbox" size={16} />
+                <span>Devolver ya</span>
+              </button>
+            </div>
+          )}
           {inJunk && (
             <div className="junk-banner" role="status">
               <Icon name="junk" size={18} />

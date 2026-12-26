@@ -10,6 +10,7 @@ export const VIEW_NAMES: Record<View, string> = {
   trash: "Elementos eliminados",
   junk: "Correo no deseado",
   flagged: "Marcados",
+  snoozed: "Pospuestos",
 };
 
 export const VIEW_ICONS: Record<View, IconName> = {
@@ -20,6 +21,7 @@ export const VIEW_ICONS: Record<View, IconName> = {
   trash: "trash",
   junk: "junk",
   flagged: "flag",
+  snoozed: "clock",
 };
 
 /** Las vistas en el orden de Outlook, con el SPECIAL-USE que las define. */
@@ -77,6 +79,12 @@ export function destinations(a: MailboxAccount): { path: string; name: string; i
       .filter((f) => f.path.toUpperCase() !== "INBOX" && (!f.specialUse || f.specialUse === "\\Archive"))
       .map((f) => ({ path: f.path, name: f.specialUse ? folderName(f.path, f.specialUse) : f.path, icon: folderIcon(f.path, f.specialUse) })),
   ];
+}
+
+/** El correo está en la bandeja de entrada (en Gmail, tiene su etiqueta): es lo que se puede posponer. */
+export function inInbox(accounts: MailboxAccount[], m: { account: string; folder: string; labels: string[]; draft: boolean }): boolean {
+  if (m.draft) return false;
+  return isSpecial(accounts, m.account, m.folder, "\\Inbox") || (isSpecial(accounts, m.account, m.folder, "\\All") && m.labels.includes("\\Inbox"));
 }
 
 /** La carpeta tiene ese uso especial (\\Trash, \\Archive…) en su cuenta. */

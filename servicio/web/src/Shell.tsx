@@ -8,12 +8,12 @@ import type { Theme } from "./theme";
 import { MessageList } from "./MessageList";
 import { DeleteFolderDialog, MoveDialog, NewFolderDialog } from "./FolderDialogs";
 import { loadShortcuts, shortcutFor } from "./shortcuts";
-import { accountLabel, isSpecial, title } from "./names";
+import { accountLabel, inInbox, isSpecial, title } from "./names";
 import type { SwipeAction } from "./swipe";
 import { Reader } from "./Reader";
 import { useRoute, type Route } from "./route";
 import { when } from "./schedule";
-import { ScheduledList } from "./Scheduled";
+import { ScheduledList, ScheduleDialog } from "./Scheduled";
 import { TrackingPage } from "./Tracking";
 import { Settings } from "./Settings";
 import { Sidebar } from "./Sidebar";
@@ -384,6 +384,45 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
     [list, route, go, say, refresh],
   );
 
+  // «Posponer»: la conversación, mientras se elige la hora (con la que tenía, si ya estaba pospuesta).
+  const [snoozing, setSnoozing] = useState<{ id: string; snoozedUntil: string | null } | null>(null);
+
+  /** Pospone la conversación (sale de la bandeja enseguida, como al archivar) o, con null, la devuelve a ella. */
+  const snooze = useCallback(
+    async (id: string, at: Date | null, before: string | null) => {
+      const set = (value: string | null) => api(`/api/messages/${encodeURIComponent(id)}/snoozed`, { method: "POST", body: { at: value } });
+      const i = list.items.findIndex((m) => matchesConversation(m, id));
+      const item = list.items[i];
+      const leaves = !route.q && (at ? route.view === "inbox" : route.view === "snoozed");
+      if (leaves) {
+        const next = list.items[i + 1] ?? list.items[i - 1];
+        const wasOpen = item ? matchesConversation(item, route.m) : route.m === id;
+        list.remove(id);
+        if (wasOpen) go({ ...route, m: matchMedia("(min-width: 761px)").matches ? next?.id : undefined }, true);
+      }
+      const undo = async () => {
+        setToast(null);
+        if (item && leaves) list.restore(item, Math.max(i, 0));
+        try {
+          await set(before);
+          say(before ? `Vuelve ${when(new Date(before))}` : "Ha vuelto a la bandeja");
+        } catch (err) {
+          say(`No se ha podido deshacer: ${(err as Error).message}`, true);
+        }
+        void refresh(true);
+      };
+      try {
+        await set(at ? at.toISOString() : null);
+        say(at ? `Pospuesta: vuelve ${when(at)}` : "Ha vuelto a la bandeja", false, { label: "Deshacer", run: () => void undo() }, 8000);
+        void refresh(true);
+      } catch (e) {
+        say(`No se ha podido ${at ? "posponer" : "devolver a la bandeja"}: ${(e as Error).message}`, true);
+        list.reload();
+      }
+    },
+    [list, route, go, say, refresh],
+  );
+
   // Deslizar desde el borde izquierdo abre el menú (o, con un correo abierto en el móvil, vuelve a la lista);
   // deslizar hacia la izquierda con el menú abierto lo cierra.
   useEffect(() => {
@@ -475,6 +514,9 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
         case "archive":
           if (item && !unavailable.includes(id)) void removeTo(item.id, id);
           break;
+        case "snooze":
+          if (item && (inInbox(accounts, item) || item.messages?.some((m) => inInbox(accounts, { ...m, account: item.account })))) setSnoozing(item);
+          break;
         case "move":
           if (item && !isDraft) setMoving(item);
           break;
@@ -482,7 +524,7 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [route, list.items, go, compose, removeTo, onSelectMessage, unavailable]);
+  }, [route, list.items, go, compose, removeTo, onSelectMessage, unavailable, accounts]);
 
   const movingAccount = accounts.find((a) => a.id === moving?.account);
   const newFolderAccount = accounts.find((a) => a.id === newFolderIn);
@@ -530,6 +572,7 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
               onLoadOlder={loadOlder}
               onRemove={removeTo}
               onMove={setMoving}
+              onSnooze={setSnoozing}
               unavailable={unavailable}
               onCompose={() => compose("new")}
               activeMessage={activeMessage ?? route.m}
@@ -548,6 +591,8 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
                 reload={list.reload}
                 onRemove={removeTo}
                 onMove={setMoving}
+                onSnooze={setSnoozing}
+                onUnsnooze={(id) => snooze(id, null, list.items.find((c) => matchesConversation(c, id))?.snoozedUntil ?? null)}
                 onCompose={compose}
                 onSendDraft={onSendDraft}
                 pendingDrafts={pendingDrafts}
@@ -570,6 +615,29 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
               setMoving(null);
               void removeTo(moving.id, "move", to);
             }}
+          />
+        )}
+        {snoozing && (
+          <ScheduleDialog
+            title={snoozing.snoozedUntil ? "Cambiar la hora a la que vuelve" : "Posponer hasta…"}
+            submit="Posponer"
+            initial={snoozing.snoozedUntil ? new Date(snoozing.snoozedUntil) : undefined}
+            onClose={() => setSnoozing(null)}
+            onPick={(at) => {
+              setSnoozing(null);
+              void snooze(snoozing.id, at, snoozing.snoozedUntil);
+            }}
+            extra={
+              snoozing.snoozedUntil
+                ? {
+                    label: "Devolver ya",
+                    run: () => {
+                      setSnoozing(null);
+                      void snooze(snoozing.id, null, snoozing.snoozedUntil);
+                    },
+                  }
+                : undefined
+            }
           />
         )}
         {deleting && deletingAccount && (

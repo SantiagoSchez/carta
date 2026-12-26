@@ -52,6 +52,10 @@ export interface ConversationSummary extends MessageSummary {
   count: number;
   unreadCount: number;
   pinned: boolean;
+  /** Pospuesta: cuándo vuelve a la bandeja de entrada. */
+  snoozedUntil: string | null;
+  /** En la bandeja de entrada, cuándo ha vuelto tras posponerla, si no ha llegado nada después. */
+  returnedAt: string | null;
   participants: Address[];
   replied: boolean;
   hasDraft: boolean;
@@ -77,6 +81,7 @@ export interface FullMessage extends MessageSummary {
 
 export interface MessageDetail extends FullMessage {
   pinned: boolean;
+  snoozedUntil: string | null;
   conversation: FullMessage[];
 }
 
@@ -89,7 +94,7 @@ export interface SyncStatus {
   pending: number;
 }
 
-export type View = "inbox" | "sent" | "drafts" | "archive" | "trash" | "junk" | "flagged";
+export type View = "inbox" | "sent" | "drafts" | "archive" | "trash" | "junk" | "flagged" | "snoozed";
 
 /** Un correo programado (scheduled.ts). */
 export interface ScheduledMail {

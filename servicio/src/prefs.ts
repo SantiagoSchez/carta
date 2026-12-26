@@ -1,9 +1,9 @@
-// Preferencias de la PWA que son del usuario y no se pueden reconstruir: conversaciones fijadas, remitentes de
+// Preferencias de la PWA que son del usuario y no se pueden reconstruir: conversaciones fijadas y pospuestas, remitentes de
 // los que se muestran siempre las imágenes, lo aprendido de cada servidor al enviar y los botones de twb. En <data>/preferencias.json (entra en la copia de seguridad).
 
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Pin } from "./store.js";
+import type { Pin, Snooze } from "./store.js";
 import type { TwbAction } from "./twb.js";
 
 /** Si el servidor guarda solo la copia de lo enviado por SMTP («server») o hay que dejarla con APPEND («append»). */
@@ -13,6 +13,7 @@ export type SpamRuleKind = "trusted" | "junk" | "none";
 
 interface Data {
   pins: Pin[];
+  snoozes: Snooze[];
   remoteImages: string[];
   blockedRemoteImages: string[];
   trustedSenders: string[];
@@ -32,6 +33,7 @@ export class Prefs {
     const raw = existsSync(this.path) ? (JSON.parse(readFileSync(this.path, "utf8")) as Partial<Data>) : {};
     this.data = {
       pins: raw.pins ?? [],
+      snoozes: raw.snoozes ?? [],
       remoteImages: raw.remoteImages ?? [],
       blockedRemoteImages: raw.blockedRemoteImages ?? [],
       trustedSenders: raw.trustedSenders ?? [],
@@ -53,6 +55,16 @@ export class Prefs {
     const rest = this.data.pins.filter((p) => !(p.account === account && ids.has(p.messageId)));
     const first = messageIds[0];
     this.data.pins = pinned && first ? [...rest, { account, messageId: first }] : rest;
+    this.save();
+  }
+
+  /** Las conversaciones pospuestas y las que ya han vuelto (ver snooze.ts). */
+  snoozes(): Snooze[] {
+    return [...this.data.snoozes];
+  }
+
+  setSnoozes(list: Snooze[]): void {
+    this.data.snoozes = list;
     this.save();
   }
 

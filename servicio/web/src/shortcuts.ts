@@ -3,7 +3,7 @@
 // Una tecla se escribe como lo que produce («#», no «AltGr+3»), para que valga en cualquier distribución del teclado, con
 // Ctrl+, Alt+ y Mayús+ delante si hacen falta. En un Mac, Cmd cuenta como Ctrl.
 
-export type ShortcutId = "compose" | "next" | "prev" | "reply" | "replyAll" | "forward" | "trash" | "archive" | "move" | "back" | "search" | "send";
+export type ShortcutId = "compose" | "next" | "prev" | "reply" | "replyAll" | "forward" | "trash" | "archive" | "snooze" | "move" | "back" | "search" | "send";
 
 export const SHORTCUTS: { id: ShortcutId; name: string; key: string }[] = [
   { id: "compose", name: "Correo nuevo", key: "c" },
@@ -14,6 +14,7 @@ export const SHORTCUTS: { id: ShortcutId; name: string; key: string }[] = [
   { id: "forward", name: "Reenviar", key: "f" },
   { id: "trash", name: "Eliminar", key: "#" },
   { id: "archive", name: "Archivar", key: "e" },
+  { id: "snooze", name: "Posponer", key: "b" },
   { id: "move", name: "Mover a una carpeta", key: "v" },
   { id: "back", name: "Volver a la lista", key: "u" },
   { id: "search", name: "Buscar", key: "/" },

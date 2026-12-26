@@ -16,6 +16,7 @@ import { encodeId } from "../src/messages.js";
 import { Prefs } from "../src/prefs.js";
 import { Store } from "../src/store.js";
 import { Scheduled } from "../src/scheduled.js";
+import { Snoozer } from "../src/snooze.js";
 import { Syncer } from "../src/sync.js";
 
 function serverContext(dir: string): ServerContext {
@@ -66,6 +67,33 @@ describe("enlaces firmados para ver adjuntos", () => {
     expect((await api(`${path}?key=${key}`, { method: "DELETE" })).status).toBe(401);
     expect((await api("/api/view-keys", { method: "POST", body: JSON.stringify({ paths: [path] }) })).status).toBe(401);
     expect(viewKeyValid(path, keys[path]!, Date.now() + KEY_MS + 1)).toBe(false);
+  });
+});
+
+describe("posponer por la API", () => {
+  it("pospone una conversación de la bandeja, y con null la devuelve", async () => {
+    ctx.snoozer = new Snoozer(ctx);
+    ctx.store.setFolder({ account: "estudio", path: "INBOX", specialUse: "\\Inbox", uidValidity: "7", lastSync: 1 });
+    ctx.store.insert([
+      {
+        account: "estudio", folder: "INBOX", uidValidity: "7", uid: 900, messageId: "<pospuesto@x.example>", inReplyTo: null, references: null, date: Date.now(), from: null, to: [], cc: [],
+        subject: "Pospuesto", seen: true, flagged: false, answered: false, draft: false, labels: [], size: 1, snippet: "", bodyText: "", bodyHtml: null, attachments: [], inline: [],
+      },
+    ]);
+    const id = encodeURIComponent(encodeId({ account: "estudio", folder: "INBOX", uidValidity: "7", uid: 900 }));
+    const post = (body: unknown, token = ADMIN) => api(`/api/messages/${id}/snoozed`, { method: "POST", token, body: JSON.stringify(body) });
+    const listed = async () => ((await (await api("/api/messages?view=snoozed", { token: ADMIN })).json()) as { messages: { subject: string }[] }).messages.map((m) => m.subject);
+    try {
+      const at = new Date(Date.now() + 3_600_000).toISOString();
+      expect((await post({ at }, MCP)).status).toBe(401);
+      expect((await post({})).status).toBe(400);
+      expect(await (await post({ at })).json()).toEqual({ ok: true, snoozedUntil: at });
+      expect(await listed()).toEqual(["Pospuesto"]);
+      expect(await (await post({ at: null })).json()).toEqual({ ok: true, snoozedUntil: null });
+      expect(await listed()).toEqual([]);
+    } finally {
+      ctx.store.delete("estudio", "INBOX", [900]);
+    }
   });
 });
 

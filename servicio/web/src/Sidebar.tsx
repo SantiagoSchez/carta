@@ -94,6 +94,7 @@ export function Sidebar({ data, version, route, go, onSync, onClose, onCompose, 
   const accounts = data?.accounts ?? [];
   const sync = data?.sync ?? {};
   const scheduled = data?.scheduled;
+  const snoozed = accounts.reduce((n, a) => n + (a.totals.snoozed ?? 0), 0);
   const [collapsed, toggle] = useCollapsed();
   const syncing = Object.values(sync).some((s) => s.state === "syncing");
   const failing = Object.entries(sync).filter(([, s]) => s.state === "error");
@@ -165,6 +166,7 @@ export function Sidebar({ data, version, route, go, onSync, onClose, onCompose, 
               {[...unifiedViews, "flagged" as View].map((v) => (
                 <NavItem key={v} to={{ page: "mail", view: v }} go={go} active={isView(v)} icon={VIEW_ICONS[v]} label={VIEW_NAMES[v]} count={countIn(accounts, v)} />
               ))}
+              {(snoozed > 0 || isView("snoozed")) && <NavItem to={{ page: "mail", view: "snoozed" }} go={go} active={isView("snoozed")} icon={VIEW_ICONS.snoozed} label={VIEW_NAMES.snoozed} count={{ unread: 0, total: snoozed }} />}
               {(!!scheduled?.total || route.page === "scheduled") && (
                 <NavItem
                   to={{ page: "scheduled" }}

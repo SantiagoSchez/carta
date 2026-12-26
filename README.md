@@ -44,7 +44,7 @@
     </td>
     <td>
       <h3>Y en el móvil, la misma bandeja</h3>
-      <p>👆 <b>Gestos</b>: deslizas una conversación a cada lado para archivar, eliminar, fijar, marcar o dar por leída. Eliges cuál en Ajustes.</p>
+      <p>👆 <b>Gestos</b>: deslizas una conversación a cada lado para archivar, eliminar, posponer, fijar, marcar o dar por leída. Eliges cuál en Ajustes.</p>
       <p>🎨 <b>Un color por cuenta</b>: el aro del remitente dice a qué buzón ha llegado.</p>
       <p>📌 <b>Lo importante, arriba</b>: las conversaciones fijadas no se mueven de su sitio.</p>
       <p>⚡ <b>Un toque y a twb</b>: «Resúmemelo» lanza a Claude Code con ese correo.</p>
@@ -67,6 +67,7 @@
 - **Imágenes de fuera bloqueadas** hasta que las pides: una vez, siempre para ese remitente o para todo su dominio.
 - **Carpetas**: mueve conversaciones entre ellas, crea las que te falten, borra las que te sobren y mira de un vistazo cuántos correos hay sin leer, o en total, en cada una.
 - **Todo el historial a mano**: Carta guarda los últimos 90 días y, al final de cada lista, trae más antiguos del servidor cuando se los pides.
+- **Posponer**: una conversación sale de la bandeja y vuelve arriba y sin leer a la hora que elijas, o antes si te responden.
 - **Correo no deseado** con memoria: al marcar un correo, los siguientes de ese remitente van a su sitio.
 - **Deshacer** al archivar, eliminar, mover o marcar como no deseado. También se puede imprimir, y ver o descargar el `.eml`.
 
@@ -153,6 +154,7 @@ flowchart LR
 - **Las carpetas especiales se buscan por su atributo `SPECIAL-USE`** y no por su nombre, que cambia en cada servidor. Si el servidor marca mal la de archivo, se elige a mano en los ajustes de la cuenta.
 - **La copia en Enviados se aprende por cuenta.** Gmail la guarda solo; en las demás se mira tras el primer envío y, si no está, la deja el servicio.
 - **El editor y los correos van en iframes sin scripts**, para que los estilos de un correo no toquen la app.
+- **Posponer solo cambia lo que enseña Carta.** En el servidor de correo la conversación no se mueve: Outlook, Gmail y Claude la siguen viendo en la bandeja, y nada se pierde si Carta está parada. Lo único que se cambia allí es que, al volver, queda sin leer.
 - **Un correo programado no se envía dos veces.** Sale de Borradores y se guarda en el servidor hasta su hora. Si no hay conexión, se reintenta durante un día; si se corta cuando ya podía haber salido, no se repite y se avisa en «Programados».
 - **Los borradores se escriben en Aptos 12 pt**, la fuente de Outlook: sin ella, Outlook los enseña en Times New Roman.
 - **Sin calendario**: sigue en Outlook.

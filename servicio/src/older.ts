@@ -49,6 +49,8 @@ export function scopeSearch(scope: string, since: number): SearchObject {
 /** Las carpetas de la copia, y qué parte de ellas, que enseña esa bandeja, carpeta o etiqueta. */
 export function olderTargets(store: Store, accounts: Account[], q: OlderQuery): OlderTarget[] {
   const out: OlderTarget[] = [];
+  // Lo pospuesto está siempre en la copia.
+  if (q.view === "snoozed") return out;
   for (const a of accounts) {
     if (q.account && a.id !== q.account) continue;
     const folders = store.folders(a.id);

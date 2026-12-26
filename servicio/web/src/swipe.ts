@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import type { IconName } from "./Icon";
 
-export type SwipeAction = "read" | "trash" | "archive" | "flag" | "pin" | "none";
+export type SwipeAction = "read" | "trash" | "archive" | "flag" | "pin" | "snooze" | "none";
 
 export interface SwipeSettings {
   /** Con el dedo hacia la derecha. */
@@ -19,6 +19,7 @@ export const SWIPE_ACTIONS: { id: SwipeAction; name: string }[] = [
   { id: "archive", name: "Archivar" },
   { id: "flag", name: "Marcar o quitar la marca" },
   { id: "pin", name: "Fijar o soltar" },
+  { id: "snooze", name: "Posponer" },
   { id: "none", name: "Nada" },
 ];
 
@@ -62,6 +63,8 @@ export function swipeLook(action: SwipeAction, c: { unread: boolean; flagged: bo
       return { label: c.flagged ? "Quitar la marca" : "Marcar", icon: "flag" };
     case "pin":
       return { label: c.pinned ? "Soltar" : "Fijar", icon: "pin" };
+    case "snooze":
+      return { label: "Posponer", icon: "clock" };
     default:
       return { label: "", icon: "close" };
   }

@@ -9,7 +9,18 @@ import { Icon } from "./Icon";
 import { accountLabel } from "./names";
 import { presets, toInput, when } from "./schedule";
 
-export function ScheduleDialog({ initial, onClose, onPick }: { initial?: Date; onClose: () => void; onPick: (at: Date) => void }) {
+interface DialogProps {
+  initial?: Date;
+  onClose: () => void;
+  onPick: (at: Date) => void;
+  /** Para lo que no es un envío (posponer): el título y el botón. */
+  title?: string;
+  submit?: string;
+  /** Otra acción, junto a los botones. */
+  extra?: { label: string; run: () => void };
+}
+
+export function ScheduleDialog({ initial, onClose, onPick, title, submit, extra }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const [options] = useState(() => presets());
   const [value, setValue] = useState(() => toInput(initial ?? options.find((o) => o.label.startsWith("Mañana"))!.date));
@@ -36,7 +47,7 @@ export function ScheduleDialog({ initial, onClose, onPick }: { initial?: Date; o
         }}
       >
         <div className="twb-head">
-          <h2 id="schedule-title">{initial ? "Cambiar la hora de envío" : "Programar el envío"}</h2>
+          <h2 id="schedule-title">{title ?? (initial ? "Cambiar la hora de envío" : "Programar el envío")}</h2>
         </div>
         <ul className="schedule-presets">
           {options.map((o) => (
@@ -67,12 +78,17 @@ export function ScheduleDialog({ initial, onClose, onPick }: { initial?: Date; o
           </p>
         )}
         <div className="row twb-actions">
+          {extra && (
+            <button type="button" className="ghost" onClick={extra.run}>
+              {extra.label}
+            </button>
+          )}
           <span className="spacer" />
           <button type="button" className="ghost" onClick={() => ref.current?.close()}>
             Cancelar
           </button>
           <button className="primary" disabled={!valid}>
-            Programar
+            {submit ?? "Programar"}
           </button>
         </div>
       </form>

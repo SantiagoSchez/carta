@@ -1148,6 +1148,10 @@ label,
   --act: var(--acc-purple);
 }
 
+.act-snooze {
+  --act: var(--acc-teal);
+}
+
 .swipe-bg {
   position: absolute;
   inset: 0;
@@ -1326,6 +1330,19 @@ label,
   color: var(--accent);
 }
 
+/* En «Pospuestos» y al buscar: cuándo vuelve a la bandeja. */
+.row-snoozed {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.8125rem;
+  color: var(--accent);
+}
+
+.row-snoozed .icon {
+  flex: none;
+}
+
 /* Como en Outlook: en la primera línea, a la derecha, en el hueco que queda encima de la hora; sin recuadro, para no
    tapar el asunto ni el texto. El remitente se recorta para dejarles sitio y el número del hilo se esconde. */
 .row-actions {
@@ -1353,7 +1370,7 @@ label,
 
 .message-head-wrap:hover .row-top,
 .message-head-wrap:has(:focus-visible) .row-top {
-  padding-right: 5.1rem;
+  padding-right: 6.75rem;
 }
 
 /* Con el ratón encima, o al llegar con el teclado; el foco que deja un clic no las deja fijas. */
@@ -2067,8 +2084,9 @@ label,
     gap: 0;
   }
 
+  /* Los diez botones y el de volver se reparten el ancho, para no bajar a otra fila. */
   .reader-toolbar .tool {
-    padding: 0.45rem;
+    padding: 0.45rem clamp(0.25rem, calc((100cqi - 251.5px) / 20), 0.45rem);
   }
 }
 
@@ -2143,6 +2161,15 @@ label,
 
 .junk-banner > .icon {
   color: #ca5010;
+}
+
+.snoozed-banner {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+  background: color-mix(in srgb, var(--accent) 9%, var(--panel));
+}
+
+.snoozed-banner > .icon {
+  color: var(--accent);
 }
 
 .junk-banner p {

@@ -9,6 +9,7 @@
 //   POST   /api/messages/:id/seen            {seen, thread?}  marca leído o no (con thread, toda la conversación)
 //   POST   /api/messages/:id/flagged         {flagged}
 //   POST   /api/messages/:id/pinned          {pinned}         fija la conversación arriba del todo
+//   POST   /api/messages/:id/snoozed         {at}             pospone la conversación hasta esa fecha ISO (ver snooze.ts); con null, ya no
 //   POST   /api/messages/:id/trash           {thread?}        a la papelera de su cuenta (con thread, la conversación)
 //   POST   /api/messages/:id/archive         {thread?}        al archivo (en Gmail, quita la etiqueta de la bandeja)
 //   POST   /api/messages/:id/junk            {thread?, remember?}  a Correo no deseado y apunta la regla del remitente
@@ -78,6 +79,7 @@ import type { Contact } from "./store.js";
 import { createFolder, deleteFolder, isDestination } from "./folders.js";
 import { viewKey } from "./viewkeys.js";
 import type { Scheduled } from "./scheduled.js";
+import type { Snoozer } from "./snooze.js";
 import type { Tracking } from "./tracking.js";
 import { attachmentHeaders, boolField, field, HttpError, readJson, send } from "./web.js";
 import { actionTask, mailOrigin, parseActions, TaskBody, Twb } from "./twb.js";
@@ -88,6 +90,7 @@ export interface PwaContext extends Context {
   syncer: Syncer;
   prefs: Prefs;
   scheduled: Scheduled;
+  snoozer: Snoozer;
   /** Solo si está configurado (MAIL_TRACKING_URL). */
   tracking?: Tracking;
 }
@@ -146,6 +149,7 @@ function detail(ctx: PwaContext, msg: StoredMessage) {
   return {
     ...full(ctx, msg),
     pinned: ctx.store.pinned(msg),
+    snoozedUntil: ctx.store.snoozedUntil(msg),
     conversation: messages.map((m) => ({
       ...full(ctx, m),
       reactions: (reactions.get(m) ?? []).map((r) => ({ id: encodeId(refOf(r)), emoji: r.reaction!.emoji!, from: r.from, date: new Date(r.date).toISOString() })),
@@ -154,7 +158,7 @@ function detail(ctx: PwaContext, msg: StoredMessage) {
 }
 
 /** Pone o quita una marca a varios correos: una conexión por cuenta y un bloqueo por carpeta. */
-async function setFlags(ctx: PwaContext, msgs: StoredMessage[], flag: "\\Seen" | "\\Flagged", on: boolean) {
+export async function setFlags(ctx: PwaContext, msgs: StoredMessage[], flag: "\\Seen" | "\\Flagged", on: boolean) {
   const byAccount = new Map<string, StoredMessage[]>();
   for (const m of msgs) byAccount.set(m.account, [...(byAccount.get(m.account) ?? []), m]);
   for (const [accountId, list] of byAccount) {
@@ -1170,6 +1174,13 @@ export async function handlePwa(ctx: PwaContext, req: IncomingMessage, res: Serv
     ctx.prefs.setPinned(msg.account, [...new Set(ids)], pinned);
     ctx.store.setPins(ctx.prefs.pins());
     return ok({ ok: true, pinned });
+  }
+  if (sub === "snoozed" && method === "POST") {
+    const body = await readJson(req, 10_000);
+    const { msg } = stored(ctx, id);
+    if ((body as { at?: unknown } | undefined)?.at === null) ctx.snoozer.cancel(msg);
+    else ctx.snoozer.snooze(msg, Date.parse(field(body, "at")));
+    return ok({ ok: true, snoozedUntil: ctx.store.snoozedUntil(msg) });
   }
   if (sub === "parts" && arg && method === "GET") {
     await streamPart(ctx, id, arg, url.searchParams.get("download") === "1", res);
