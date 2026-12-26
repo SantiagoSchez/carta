@@ -4,6 +4,10 @@ De la versión más reciente a la más antigua. Las versiones siguen [SemVer](ht
 
 ## Sin publicar
 
+### Añadido
+
+- Licencia Apache 2.0: se puede usar, modificar y distribuir Carta si se conservan los avisos de `NOTICE`, con el autor y el enlace al repositorio.
+
 ## 1.2.0 - 2026-12-26
 
 ### Añadido

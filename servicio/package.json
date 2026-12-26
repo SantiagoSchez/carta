@@ -2,6 +2,7 @@
   "name": "carta",
   "version": "1.2.0",
   "private": true,
+  "license": "Apache-2.0",
   "description": "Cliente de correo autoalojado: PWA, copia local de tus buzones y servidor MCP para agentes.",
   "type": "module",
   "engines": {

@@ -4,7 +4,7 @@ Instrucciones para los agentes que trabajan en este repositorio. Qué es y cómo
 
 ## Siempre
 
-- **El repositorio es público.** Nunca escribas en un fichero, un commit, un issue o una PR nombres de máquinas, direcciones IP, dominios, cuentas de correo, organizaciones ni datos personales de quien lo usa. En ejemplos y tests, nombres inventados y dominios `.example`.
+- **El repositorio es público.** Nunca escribas en un fichero, un commit, un issue o una PR nombres de máquinas, direcciones IP, dominios, cuentas de correo, organizaciones ni datos personales de quien lo usa (salvo el nombre del autor en `NOTICE` y en «Licencia» de README.md). En ejemplos y tests, nombres inventados y dominios `.example`.
 - Commits en inglés, con Conventional Commits. Interfaz, comentarios y documentación, en español.
 - Antes de dar un cambio por terminado, en `servicio/`: `npm run typecheck && npm test`. Si toca la PWA, compruébalo también en el navegador.
 - Lo que note quien usa la app se apunta en «Sin publicar» de [CHANGELOG.md](CHANGELOG.md).

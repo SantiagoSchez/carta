@@ -27,7 +27,8 @@
   <a href="#instalación">Instalación</a> ·
   <a href="#cuentas">Cuentas</a> ·
   <a href="#desarrollo">Desarrollo</a> ·
-  <a href="#seguridad">Seguridad</a>
+  <a href="#seguridad">Seguridad</a> ·
+  <a href="#licencia">Licencia</a>
 </p>
 
 <p align="center">
@@ -477,3 +478,7 @@ Las dos mueven la rama `deploy`, que es la que puede seguir un servidor que se d
 - **El HTML de los correos** se muestra aislado y sin scripts.
 - **El correo se guarda en el servidor, no en el dispositivo**: la PWA se lo pide cada vez y, sin conexión, se abre pero no enseña correos. Solo los adjuntos y las imágenes que abres pueden quedarse hasta un día en la caché del navegador.
 - **Lo que lee Claude sale de tu red**: va al proveedor del modelo. Si no quieres usarlo, no conectes el MCP ni twb.
+
+## Licencia
+
+[Apache 2.0](LICENSE) © 2026 Santiago Sánchez Sobrino. Puedes usar Carta, modificarla y distribuirla, también con fines comerciales. Si la distribuyes, con cambios o sin ellos, conserva la licencia y los avisos de [`NOTICE`](NOTICE), que nombran al autor y enlazan este repositorio, e indica qué ficheros has cambiado.
