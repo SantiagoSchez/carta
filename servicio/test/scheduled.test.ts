@@ -72,7 +72,8 @@ describe("envío programado", () => {
     const up = ctx.uploads.put("informe.pdf", Buffer.from("%PDF-1"));
     const item = await s.schedule(mail({ attachments: [{ upload: up.id }], thread: { inReplyTo: "<a@x.example>", references: null } }), Date.now() + 30 * 60 * MIN);
     expect(item).toMatchObject({ state: "waiting", subject: "Informe", snippet: "Hola, Ana", attachments: ["informe.pdf"], to: ["ana@cliente.example"] });
-    ctx.uploads.cleanup(Date.now() + 25 * 60 * MIN);
+    // La limpieza mira la fecha del fichero en el disco, que es la de verdad y no la del reloj simulado.
+    ctx.uploads.cleanup(vi.getRealSystemTime() + 25 * 60 * MIN);
     expect(() => ctx.uploads.get(up.id)).toThrow();
     await pass(30 * 60 * MIN - 1000);
     expect(sent).toHaveLength(0);
