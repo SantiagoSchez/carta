@@ -465,6 +465,8 @@ function Row({ c, route, go, activeId, onSelect, acc, from, lead, right, left, c
   const look = swipeLook(action, c);
 
   const onTouchStart = (e: React.TouchEvent) => {
+    // Tras deslizar, el navegador no suele mandar el clic que se iba a ignorar: este toque ya es otro.
+    suppressClick.current = false;
     const t = e.touches[0];
     drag.current = t && t.clientX > EDGE ? { x: t.clientX, y: t.clientY, dx: 0, armed: false } : null;
   };
