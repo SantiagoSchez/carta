@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, partUrl, pgpAttachmentUrl, type Address, type ConversationSummary, type FullMessage, type MailboxAccount, type MessageDetail, type PgpReadResult } from "./api";
+import { api, partUrl, pgpAttachmentUrl, type Address, type FullMessage, type MailboxAccount, type MessageDetail, type PgpReadResult } from "./api";
 import { EmlDialog } from "./EmlDialog";
 import { accountColor, avatarColor, bytes, initials, longDate, shortDate, who } from "./format";
+import type { ConversationChange, Hold } from "./held";
 import { Icon } from "./Icon";
 import { MailFrame, PlainText, prepareHtml } from "./MailFrame";
 import { accountLabel, inInbox, isSpecial } from "./names";
@@ -17,7 +18,7 @@ interface Props {
   accounts: MailboxAccount[];
   /** Sube cuando cambian los correos (SSE/sync): refresca en silencio la conversación abierta. */
   version: number;
-  patch: (id: string, change: Partial<ConversationSummary>) => void;
+  change: (id: string, values: ConversationChange) => Hold;
   remove: (id: string) => void;
   reload: () => void;
   onRemove: (id: string, kind: "trash" | "archive" | "junk" | "not-junk") => Promise<void>;
@@ -46,7 +47,7 @@ interface Props {
 
 const enc = encodeURIComponent;
 
-export function Reader({ route, go, accounts, version, patch, remove, reload, onRemove, onMove, onSnooze, onUnsnooze, onCompose, onSendDraft, pendingDrafts, twb, twbActions, say, jump, onActiveChange }: Props) {
+export function Reader({ route, go, accounts, version, change, remove, reload, onRemove, onMove, onSnooze, onUnsnooze, onCompose, onSendDraft, pendingDrafts, twb, twbActions, say, jump, onActiveChange }: Props) {
   const id = route.m;
   const paneRef = useRef<HTMLElement>(null);
   const [detail, setDetail] = useState<MessageDetail | null>(null);
@@ -137,8 +138,8 @@ export function Reader({ route, go, accounts, version, patch, remove, reload, on
           }
         }
         if (d.conversation.some((m) => m.unread)) {
-          patch(d.id, { unread: false, unreadCount: 0 });
-          api(`/api/messages/${enc(d.id)}/seen`, { method: "POST", body: { seen: true, thread: true } }).catch(() => patch(d.id, { unread: true }));
+          const pending = change(d.id, { unread: false, unreadCount: 0 });
+          api(`/api/messages/${enc(d.id)}/seen`, { method: "POST", body: { seen: true, thread: true } }).then(pending.done, pending.cancel);
         }
       })
       .catch((e: Error) => !cancelled && setError(e.message));
@@ -146,7 +147,7 @@ export function Reader({ route, go, accounts, version, patch, remove, reload, on
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, patch]);
+  }, [id, change]);
 
   // Al pulsar un mensaje concreto del hilo ya abierto (o volver a pulsar el hilo para subir al último correo).
   const prevJumpSeq = useRef(jump?.seq);
@@ -381,7 +382,7 @@ export function Reader({ route, go, accounts, version, patch, remove, reload, on
     act("No se ha podido marcar", async () => {
       if (!detail) return;
       await api(`/api/messages/${enc(detail.id)}/seen`, { method: "POST", body: { seen: false } });
-      patch(detail.id, { unread: true });
+      change(detail.id, { unread: true }).done();
       close();
     });
   const toggleFlag = () =>
@@ -390,7 +391,7 @@ export function Reader({ route, go, accounts, version, patch, remove, reload, on
       const flagged = !detail.flagged;
       await api(`/api/messages/${enc(detail.id)}/flagged`, { method: "POST", body: { flagged } });
       setDetail({ ...detail, flagged });
-      patch(detail.id, { flagged });
+      change(detail.id, { flagged }).done();
     });
   const togglePin = () =>
     act("No se ha podido fijar", async () => {
@@ -398,7 +399,7 @@ export function Reader({ route, go, accounts, version, patch, remove, reload, on
       const pinned = !detail.pinned;
       await api(`/api/messages/${enc(detail.id)}/pinned`, { method: "POST", body: { pinned } });
       setDetail({ ...detail, pinned });
-      patch(detail.id, { pinned });
+      change(detail.id, { pinned }).done();
       reload();
     });
   const deleteDraft = (m: FullMessage) =>

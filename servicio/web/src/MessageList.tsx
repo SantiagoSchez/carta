@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Address, type ConversationSummary, type MailboxAccount, type ThreadMessageSummary } from "./api";
 import { accountColor, avatarColor, dateGroup, initials, longDate, shortDate, who } from "./format";
+import type { ConversationChange, Hold } from "./held";
 import { Icon, type IconName } from "./Icon";
 import { accountLabel, folderName, inInbox } from "./names";
 import { href, type Route } from "./route";
@@ -21,7 +22,7 @@ interface Props {
   /** Puede haber más antiguos en el servidor, y cómo traerlos. */
   older: boolean;
   onLoadOlder: () => Promise<void>;
-  patch: (id: string, change: Partial<ConversationSummary>) => void;
+  change: (id: string, values: ConversationChange) => Hold;
   reload: () => void;
   filters: Filters;
   setFilters: (f: Filters) => void;
@@ -286,19 +287,20 @@ export function MessageList(p: Props) {
     else if (action === "snooze") p.onSnooze(c);
     else if (action === "read") {
       const unread = !c.unread;
-      p.patch(c.id, { unread, unreadCount: unread ? 1 : 0 });
-      api(`/api/messages/${encodeURIComponent(c.id)}/seen`, { method: "POST", body: { seen: !unread, thread: true } }).catch(() => p.patch(c.id, { unread: c.unread, unreadCount: c.unreadCount }));
+      const pending = p.change(c.id, { unread, unreadCount: unread ? 1 : 0 });
+      api(`/api/messages/${encodeURIComponent(c.id)}/seen`, { method: "POST", body: { seen: !unread, thread: true } }).then(pending.done, pending.cancel);
     }
   }
 
   async function quick(c: ConversationSummary, kind: "pinned" | "flagged") {
     const value = !c[kind];
-    p.patch(c.id, { [kind]: value });
+    const pending = p.change(c.id, { [kind]: value });
     try {
       await api(`/api/messages/${encodeURIComponent(c.id)}/${kind}`, { method: "POST", body: { [kind]: value } });
+      pending.done();
       if (kind === "pinned") p.reload();
     } catch {
-      p.patch(c.id, { [kind]: !value });
+      pending.cancel();
     }
   }
 
