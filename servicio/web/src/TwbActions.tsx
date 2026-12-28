@@ -5,7 +5,9 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { api } from "./api";
 import { Icon } from "./Icon";
-import { AGENTS, folderGroups, notices, TEMP_KEY, type AgentId, type TaskAdded, type TwbHost } from "./TwbDialog";
+import { chooseRow, folderRows, NO_CHOICE, placeOn, savedChoice, TEMP_KEY, type AgentId, type SavedPlace, type TwbHost } from "./launchPlace";
+import { AGENTS, notices, type TaskAdded } from "./TwbDialog";
+import { PlaceFields } from "./TwbPlace";
 
 export interface TwbAction {
   id?: string;
@@ -285,13 +287,20 @@ export function ActionsSettings() {
   );
 }
 
+/** El destino de un botón ya guardado, que el formulario conserva mientras no se cambie. */
+function savedPlace(a: TwbAction): SavedPlace {
+  return { host: a.host, hostName: a.hostName, name: a.place, target: a.temp ? { temp: true } : { folder: a.folder ?? "", ...(a.sub ? { sub: a.sub } : {}) } };
+}
+
 function ActionForm({ initial, onSave, onCancel }: { initial?: TwbAction; onSave: (a: TwbAction) => Promise<void>; onCancel: () => void }) {
   const [hosts, setHosts] = useState<TwbHost[] | null>(null);
   const [tempTasks, setTempTasks] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [name, setName] = useState(initial?.name ?? "Resúmemelo");
-  const [host, setHost] = useState(initial?.host ?? "");
-  const [folder, setFolder] = useState(initial ? (initial.temp ? TEMP_KEY : initial.sub ? `sub:${initial.folder}\n${initial.sub}` : `folder:${initial.folder}`) : TEMP_KEY);
+  const saved = useMemo(() => initial && savedPlace(initial), [initial]);
+  const rows = useMemo(() => folderRows(hosts ?? [], tempTasks, saved), [hosts, tempTasks, saved]);
+  // Sin las máquinas (aún, o porque twb no responde) vale lo guardado: el botón se puede editar igual.
+  const [choice, setChoice] = useState(() => (saved ? savedChoice(rows, saved) : NO_CHOICE));
   const [agent, setAgent] = useState<AgentId | "">(initial?.agent ?? "");
   const [prompt, setPrompt] = useState(initial?.prompt ?? DEFAULT_ACTION_PROMPT);
   const [askContext, setAskContext] = useState(initial?.askContext ?? false);
@@ -306,32 +315,27 @@ function ActionForm({ initial, onSave, onCancel }: { initial?: TwbAction; onSave
       .then((r) => {
         setHosts(r.hosts);
         setTempTasks(r.tempTasks === true);
-        if (!initial) setHost(r.hosts.find((h) => h.status === "ok")?.id ?? r.hosts[0]?.id ?? "");
+        const list = folderRows(r.hosts, r.tempTasks === true, saved);
+        // Uno nuevo empieza en la carpeta temporal, si twb la admite.
+        setChoice(saved ? savedChoice(list, saved) : chooseRow(list.find((x) => x.key === TEMP_KEY), NO_CHOICE, r.hosts));
       })
       .catch((e: Error) => setLoadError(e.message));
-  }, [initial]);
+  }, [saved]);
 
-  const current = hosts?.find((h) => h.id === host);
-  const groups = useMemo(() => (current ? folderGroups(current) : []), [current]);
-  const destinations = groups.flatMap((g) => g.items);
-  const chosen = destinations.find((d) => d.key === folder);
-  // Una carpeta guardada que la máquina ya no tiene sigue ahí, para que se vea y se cambie.
-  const lost = !!initial && host === initial.host && folder !== TEMP_KEY && !chosen;
+  const at = placeOn(rows.find((r) => r.key === choice.row), choice.host);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!host || !folder) return;
-    const target = folder === TEMP_KEY ? { temp: true } : chosen ? chosen.target : { folder: initial?.folder, sub: initial?.sub };
-    const place = folder === TEMP_KEY ? undefined : chosen ? (chosen.target.sub ?? chosen.label) : initial?.place;
+    if (!at) return;
     setBusy(true);
     setError(null);
     onSave({
       ...(initial?.id ? { id: initial.id } : {}),
       name: name.trim(),
-      host,
-      hostName: current?.name ?? initial?.hostName,
-      place,
-      ...target,
+      host: at.host,
+      hostName: at.hostName,
+      place: "temp" in at.target ? undefined : at.name,
+      ...at.target,
       ...(agent ? { agent } : {}),
       skipPermissions: skip,
       askContext,
@@ -351,48 +355,7 @@ function ActionForm({ initial, onSave, onCancel }: { initial?: TwbAction; onSave
       </div>
       {loadError && <p className="form-error">No se han podido pedir las máquinas a twb: {loadError}</p>}
       {!hosts && !loadError && <p className="muted">Cargando máquinas…</p>}
-      {hosts && (
-        <>
-          <div className="field">
-            <label htmlFor={fid("host")}>Máquina</label>
-            <select
-              id={fid("host")}
-              value={host}
-              onChange={(e) => {
-                setHost(e.target.value);
-                setFolder(tempTasks ? TEMP_KEY : "");
-              }}
-            >
-              {!hosts.some((h) => h.id === host) && host && <option value={host}>{initial?.hostName ?? host} (ya no está en twb)</option>}
-              {hosts.map((h) => (
-                <option key={h.id} value={h.id}>
-                  {h.status === "ok" ? h.name : `${h.name} (sin conexión)`}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
-            <label htmlFor={fid("folder")}>Carpeta</label>
-            <select id={fid("folder")} value={folder} onChange={(e) => setFolder(e.target.value)}>
-              <option value="" disabled>
-                Elige una carpeta…
-              </option>
-              {(tempTasks || folder === TEMP_KEY) && <option value={TEMP_KEY}>Carpeta temporal</option>}
-              {lost && <option value={folder}>{initial?.place ?? initial?.folder} (ya no está en la máquina)</option>}
-              {groups.map((g) => (
-                <optgroup key={g.label} label={g.label}>
-                  {g.items.map((d) => (
-                    <option key={d.key} value={d.key}>
-                      {d.label}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
-            {folder === TEMP_KEY && <small className="muted">Para usar y tirar: una carpeta nueva cada vez, que se borra al cerrar su espacio.</small>}
-          </div>
-        </>
-      )}
+      {hosts && <PlaceFields hosts={hosts} rows={rows} choice={choice} onChange={setChoice} folderId={fid("folder")} hostId={fid("host")} />}
       <div className="field">
         <label htmlFor={fid("agent")}>Agente</label>
         <select id={fid("agent")} value={agent} onChange={(e) => setAgent(e.target.value as AgentId | "")}>
@@ -439,7 +402,7 @@ function ActionForm({ initial, onSave, onCancel }: { initial?: TwbAction; onSave
         </p>
       )}
       <div className="row">
-        <button type="submit" className="primary" disabled={busy || !name.trim() || !host || !folder || !prompt.trim()}>
+        <button type="submit" className="primary" disabled={busy || !name.trim() || !at || !prompt.trim()}>
           {initial ? "Guardar" : "Añadir"}
         </button>
         <button type="button" className="ghost" onClick={onCancel}>

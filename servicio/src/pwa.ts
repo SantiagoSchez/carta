@@ -51,7 +51,7 @@
 //   GET    /api/contacts?q=&limit=           direcciones para autocompletar, de la copia local
 //   GET    /api/twb                          si hay token de twb y qué permite (lo prueba contra twb; ?check=0, sin probarlo)
 //   PUT    /api/twb/token, DELETE …          {token}  guarda el token de twb (de lectura y escritura) o lo quita
-//   GET    /api/twb/targets                  las máquinas de twb, sus carpetas y su agente, para «Abrir en twb»
+//   GET    /api/twb/targets                  las máquinas de twb, sus carpetas, su agente y su carga, para «Abrir en twb»
 //   GET    /api/twb/branches?host&folder&sub las ramas de origin de esa carpeta, para la rama base de un worktree
 //   POST   /api/twb/tasks                    {id, host, folder, sub? | temp, prompt, agent?, skipPermissions?, worktree?, base?,
 //                                            run: queue|now}  ver twb.ts

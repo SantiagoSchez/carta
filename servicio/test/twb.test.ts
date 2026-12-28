@@ -175,15 +175,15 @@ describe("twb: tareas", () => {
     expect(twb.calls).toHaveLength(0);
   });
 
-  it("las máquinas llegan con sus carpetas, su agente y los nombres de sus espacios abiertos", async () => {
+  it("las máquinas llegan con sus carpetas, su agente, su carga y los nombres de sus espacios abiertos", async () => {
     secrets.set(TWB_TOKEN_KEY, "twbt_x");
     const twb = fakeTwb(() => ({
       status: 200,
-      body: { tempTasks: true, hosts: [{ id: "h1", name: "linux-box", status: "online", agent: "claude", spaces: [{ id: "s", name: "x", windows: 1 }], folders: [{ name: "Projects", path: "~/Projects", subfolders: true, missing: false, children: ["my-app"] }] }] },
+      body: { tempTasks: true, hosts: [{ id: "h1", name: "linux-box", status: "online", agent: "claude", running: 2, limit: 4, spaces: [{ id: "s", name: "x", windows: 1 }], folders: [{ name: "Projects", path: "~/Projects", subfolders: true, missing: false, children: ["my-app"] }] }] },
     }));
     expect(await new Twb(secrets, twb.fetchFn).targets()).toEqual({
       tempTasks: true,
-      hosts: [{ id: "h1", name: "linux-box", status: "online", error: undefined, foldersError: undefined, spaces: ["x"], agent: "claude", folders: [{ name: "Projects", path: "~/Projects", subfolders: true, missing: false, children: ["my-app"] }] }],
+      hosts: [{ id: "h1", name: "linux-box", status: "online", error: undefined, foldersError: undefined, spaces: ["x"], agent: "claude", running: 2, limit: 4, folders: [{ name: "Projects", path: "~/Projects", subfolders: true, missing: false, children: ["my-app"] }] }],
     });
   });
 });

@@ -162,6 +162,9 @@ export interface TwbHost {
   foldersError?: string;
   /** El agente que arranca la máquina si la tarea no dice ninguno; falta en un twb que no lanza Antigravity. */
   agent?: "claude" | "agy";
+  /** Sus tareas en curso y las que admite su cola; faltan en un twb que no los da. Solo avisan: no impiden lanzar. */
+  running?: number;
+  limit?: number;
 }
 
 /** Las ramas de origin del repositorio de una carpeta, para la rama base de un worktree nuevo. */
@@ -267,6 +270,8 @@ export class Twb {
         folders?: { name: string; path: string; subfolders?: boolean; missing?: boolean; children?: string[] }[];
         foldersError?: string;
         agent?: "claude" | "agy";
+        running?: number;
+        limit?: number;
       }[];
       tempTasks?: boolean;
     };
@@ -280,6 +285,8 @@ export class Twb {
         error: h.error,
         spaces: (h.spaces ?? []).map((sp) => sp.name),
         agent: h.agent,
+        running: h.running,
+        limit: h.limit,
         folders: (h.folders ?? []).map((f) => ({ name: f.name, path: f.path, subfolders: !!f.subfolders, missing: !!f.missing, children: f.children ?? [] })),
         foldersError: h.foldersError,
       })),

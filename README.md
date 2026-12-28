@@ -119,7 +119,7 @@ Después basta con pedírselo: «¿qué tengo sin leer de hoy?», «resúmeme es
 El MCP consulta los buzones en directo, así que llega a todo el historial y no solo a los últimos 90 días.
 ### Desde un correo, con twb
 
-**«Abrir en twb»** lanza una sesión de Claude Code o Antigravity en [twb](https://github.com/SantiagoSchez/tmux-web-bridge) con el correo que estás leyendo: eliges máquina, carpeta, prompt y si va a la cola o empieza ya.
+**«Abrir en twb»** lanza una sesión de Claude Code o Antigravity en [twb](https://github.com/SantiagoSchez/tmux-web-bridge) con el correo que estás leyendo: eliges carpeta, máquina (se propone la menos cargada de las que la tienen), prompt y si va a la cola o empieza ya.
 
 Los **botones de twb** hacen lo mismo con un solo toque. Se crean en Ajustes › twb, cada uno con su nombre, su prompt y su destino. Para conectarlo, sigue [estos pasos](#5-conecta-twb-opcional).
 
@@ -239,7 +239,7 @@ Para que Claude use el correo, [conecta el MCP](#desde-claude-code).
 
 ### 5. Conecta twb (opcional)
 
-Solo si usas [twb](https://github.com/SantiagoSchez/tmux-web-bridge) 1.51 o posterior (1.52 para lanzar tareas en una carpeta temporal). Sin él, «Abrir en twb» no sale y lo demás funciona igual.
+Solo si usas [twb](https://github.com/SantiagoSchez/tmux-web-bridge) 1.51 o posterior (1.52 para lanzar tareas en una carpeta temporal, 1.57 para ver la carga de cada máquina). Sin él, «Abrir en twb» no sale y lo demás funciona igual.
 
 1. Pon la dirección de tu twb en `MAIL_TWB_URL`, en `.env`, y ejecuta `docker compose up -d`. El servidor del correo tiene que poder llegar a ella.
 2. En twb, crea un token de **lectura y escritura** en Ajustes › Tokens de acceso. Se enseña una sola vez.

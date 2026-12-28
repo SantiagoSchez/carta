@@ -1,27 +1,18 @@
 // «Abrir en twb»: añade al tablero de twb una tarea sobre el correo abierto, a la cola o ejecutada ya (ver src/twb.ts del
-// servidor). Pide lo mismo que el diálogo de la extensión de twb, y lo recuerda igual, en este dispositivo: la máquina, la
-// carpeta y la rama base de cada cuenta; el agente de cada carpeta; y si la última iba en un worktree o saltaba permisos.
+// servidor). Pide lo mismo que el diálogo de la extensión de twb, y lo recuerda igual, en este dispositivo: la
+// carpeta y la rama base de cada cuenta (la máquina se propone cada vez, por su carga); el agente de cada carpeta; y si
+// la última iba en un worktree o saltaba permisos.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { api } from "./api";
+import { chooseRow, folderRows, NO_CHOICE, placeOn, rememberedRow, targetKey, type AgentId, type Remembered, type TwbHost } from "./launchPlace";
+import { PlaceFields } from "./TwbPlace";
 
 export interface TwbStatus {
   configured: boolean;
   url: string;
   access?: "read" | "write";
   error?: string;
-}
-
-export type AgentId = "claude" | "agy";
-
-export interface TwbHost {
-  id: string;
-  name: string;
-  status: string;
-  error?: string;
-  folders: { name: string; path: string; subfolders: boolean; missing: boolean; children: string[] }[];
-  foldersError?: string;
-  agent?: AgentId;
 }
 
 type BranchList = { repo: false } | { repo: true; branches: string[]; base?: string; fetchError?: string };
@@ -48,7 +39,7 @@ export const AGENTS: { id: AgentId; name: string }[] = [
 // Memoria, como la de la extensión
 
 interface Memory {
-  places: Record<string, { host: string; folder: string; base?: string }>;
+  places: Record<string, Remembered & { base?: string }>;
   agents: Record<string, AgentId>;
   worktree: boolean;
   skipPermissions: boolean;
@@ -64,42 +55,6 @@ function loadMemory(): Memory {
 }
 
 const agentKey = (host: string, folder: string) => `${host}\t${folder}`;
-
-// Carpetas (shared/launch.ts de twb)
-
-interface Destination {
-  key: string;
-  label: string;
-  target: { folder: string; sub?: string };
-}
-
-/** Las carpetas de «Nuevo espacio» de una máquina: cada una con subcarpetas en su grupo, y las sueltas juntas. */
-export function folderGroups(h: TwbHost): { label: string; items: Destination[] }[] {
-  const groups: { label: string; items: Destination[] }[] = [];
-  const loose: Destination[] = [];
-  for (const f of h.folders) {
-    if (f.missing) continue;
-    if (f.subfolders) {
-      if (!f.children.length) continue;
-      groups.push({ label: `${f.name} (carpetas)`, items: f.children.map((c) => ({ key: `sub:${f.path}\n${c}`, label: c, target: { folder: f.path, sub: c } })) });
-    } else loose.push({ key: `folder:${f.path}`, label: f.name, target: { folder: f.path } });
-  }
-  if (loose.length) groups.push({ label: "Carpetas", items: loose });
-  return groups;
-}
-
-/** La clave de «Carpeta temporal» entre las carpetas (TEMP_KEY de shared/launch-choices.ts de twb): ninguna carpeta
- * empieza así, y sirve también para recordar el agente de las tareas temporales de una máquina. */
-export const TEMP_KEY = "temp";
-
-type Target = { folder: string; sub?: string } | { temp: true };
-
-/** El destino de una clave: una carpeta, o la temporal si twb la admite y la máquina está conectada. */
-function folderTarget(h: TwbHost | undefined, key: string, temp: boolean): Target | undefined {
-  if (!h || !key) return undefined;
-  if (key === TEMP_KEY) return temp && h.status === "ok" ? { temp: true } : undefined;
-  return folderGroups(h).flatMap((g) => g.items).find((d) => d.key === key)?.target;
-}
 
 // Worktrees (shared/worktree.ts de twb)
 
@@ -168,9 +123,7 @@ export function TwbDialog({ messageId, account, subject, onClose, onDone }: Prop
   /** twb admite tareas en una carpeta temporal (1.52 o posterior). */
   const [tempTasks, setTempTasks] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [host, setHost] = useState("");
-  const [folder, setFolder] = useState("");
-  const [agent, setAgent] = useState<AgentId>("claude");
+  const [choice, setChoice] = useState(NO_CHOICE);
   /** El agente elegido a mano: con él puesto, cambiar de máquina o de carpeta lo respeta. */
   const [picked, setPicked] = useState<AgentId | null>(null);
   const [prompt, setPrompt] = useState(twbPrompt);
@@ -181,25 +134,20 @@ export function TwbDialog({ messageId, account, subject, onClose, onDone }: Prop
   const [reread, setReread] = useState(0);
   const [busy, setBusy] = useState<"queue" | "now" | null>(null);
 
-  const current = hosts?.find((h) => h.id === host);
-  const groups = useMemo(() => (current ? folderGroups(current) : []), [current]);
-  const target = folderTarget(current, folder, tempTasks);
+  const rows = useMemo(() => folderRows(hosts ?? [], tempTasks), [hosts, tempTasks]);
+  const row = rows.find((r) => r.key === choice.row);
+  const at = placeOn(row, choice.host);
+  const host = at?.host ?? "";
+  const target = at?.target;
   const temp = !!target && "temp" in target;
-  const offerTemp = tempTasks && current?.status === "ok";
   /** En un worktree nuevo: la casilla, salvo en una carpeta temporal, que no es un repositorio. */
   const wt = inWorktree && !temp;
   const agentOffer = hosts?.some((h) => h.agent) ? AGENTS : AGENTS.slice(0, 1);
-
-  /** El agente que se propone para esa máquina y carpeta: el de la última tarea ahí, o el de la máquina. */
-  const propose = useCallback(
-    (h: TwbHost | undefined, key: string, all: TwbHost[]) => {
-      if (!h) return;
-      const offered = all.some((x) => x.agent) ? AGENTS.map((a) => a.id) : (["claude"] as AgentId[]);
-      const wanted = memory.agents[agentKey(h.id, key)] ?? h.agent ?? "claude";
-      setAgent(picked ?? (offered.includes(wanted) ? wanted : "claude"));
-    },
-    [memory, picked],
-  );
+  /** El agente que se propone: el de la última tarea en esa máquina y carpeta, o el de la máquina; sin carpeta aún, el de
+   * la primera conectada. */
+  const machine = at ? hosts?.find((h) => h.id === at.host) : hosts?.find((h) => h.status === "ok" && h.agent);
+  const wanted = (target && memory.agents[agentKey(host, targetKey(target))]) ?? machine?.agent;
+  const agent = picked ?? agentOffer.find((a) => a.id === wanted)?.id ?? "claude";
 
   useEffect(() => {
     ref.current?.showModal();
@@ -208,13 +156,7 @@ export function TwbDialog({ messageId, account, subject, onClose, onDone }: Prop
         setHosts(r.hosts);
         setTempTasks(r.tempTasks === true);
         const saved = memory.places[place];
-        const remembered = saved && r.hosts.find((h) => h.id === saved.host && h.status === "ok");
-        const first = remembered ?? r.hosts.find((h) => h.status === "ok");
-        if (!first) return;
-        setHost(first.id);
-        const key = remembered && folderTarget(first, saved.folder, r.tempTasks === true) ? saved.folder : "";
-        setFolder(key);
-        propose(first, key, r.hosts);
+        if (saved) setChoice(chooseRow(rememberedRow(folderRows(r.hosts, r.tempTasks === true), saved), NO_CHOICE, r.hosts));
       })
       .catch((e: Error) => setError(e.message));
     // Solo al abrir.
@@ -254,18 +196,8 @@ export function TwbDialog({ messageId, account, subject, onClose, onDone }: Prop
   const baseReady = !wt || branches?.state === "ready";
   const blocked = !!busy || !target || (!prompt.trim() && !wt) || !!wtProblem || !baseReady;
 
-  const pickHost = (id: string) => {
-    setHost(id);
-    setFolder("");
-    propose(hosts?.find((h) => h.id === id), "", hosts ?? []);
-  };
-  const pickFolder = (key: string) => {
-    setFolder(key);
-    propose(current, key, hosts ?? []);
-  };
-
   const add = async (run: "queue" | "now") => {
-    if (blocked || !target) return;
+    if (blocked || !at || !target) return;
     setBusy(run);
     setError(null);
     const worktree = wt ? wtName.trim() : undefined;
@@ -278,15 +210,17 @@ export function TwbDialog({ messageId, account, subject, onClose, onDone }: Prop
       });
       // Como la extensión: la rama base se recuerda aunque la siguiente tarea no vaya en un worktree.
       const keepBase = base ?? memory.places[place]?.base;
+      const folder = targetKey(target);
       const next: Memory = {
-        places: { ...memory.places, [place]: keepBase ? { host, folder, base: keepBase } : { host, folder } },
+        // La máquina solo sirve para reconocer la carpeta: la próxima vez se propone la menos cargada.
+        places: { ...memory.places, [place]: { host, folder, name: at.name, ...(keepBase ? { base: keepBase } : {}) } },
         agents: { ...memory.agents, [agentKey(host, folder)]: agent },
         // Como la extensión: lo que valía la casilla para esta tarea (una temporal, sin worktree).
         worktree: wt,
         skipPermissions: skip,
       };
       localStorage.setItem(MEMORY_KEY, JSON.stringify(next));
-      const n = notices(r, current?.name ?? host);
+      const n = notices(r, at.hostName);
       onDone(n.text, n.error);
     } catch (e) {
       setError((e as Error).message);
@@ -298,11 +232,6 @@ export function TwbDialog({ messageId, account, subject, onClose, onDone }: Prop
     e.preventDefault();
     void add("now");
   };
-
-  let note = "";
-  if (hosts && !hosts.some((h) => h.status === "ok")) note = "Ninguna máquina está conectada a twb ahora mismo.";
-  else if (current?.foldersError) note = `No se han podido leer las carpetas: ${current.foldersError}`;
-  else if (current && !groups.length && !offerTemp) note = "Esta máquina no tiene carpetas en Ajustes › Carpetas de twb.";
 
   return (
     <dialog
@@ -325,46 +254,13 @@ export function TwbDialog({ messageId, account, subject, onClose, onDone }: Prop
         {!hosts && !error && <p className="muted">Cargando máquinas…</p>}
         {hosts && (
           <>
-            <div className="field">
-              <label htmlFor="twb-host">Máquina</label>
-              <select id="twb-host" value={host} onChange={(e) => pickHost(e.target.value)}>
-                {!host && <option value="">Ninguna conectada</option>}
-                {hosts.map((h) => (
-                  <option key={h.id} value={h.id} disabled={h.status !== "ok"}>
-                    {h.status === "ok" ? h.name : `${h.name} (sin conexión)`}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label htmlFor="twb-folder">Carpeta</label>
-              <select id="twb-folder" value={folder} onChange={(e) => pickFolder(e.target.value)} autoFocus={!folder}>
-                <option value="" disabled>
-                  Elige una carpeta…
-                </option>
-                {offerTemp && <option value={TEMP_KEY}>Carpeta temporal</option>}
-                {groups.map((g) => (
-                  <optgroup key={g.label} label={g.label}>
-                    {g.items.map((d) => (
-                      <option key={d.key} value={d.key}>
-                        {d.label}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
-              {note && <small className="muted">{note}</small>}
-              {temp && <small className="muted">Para usar y tirar: una carpeta nueva en la carpeta temporal de la máquina, que se borra al cerrar su espacio.</small>}
-            </div>
+            <PlaceFields hosts={hosts} rows={rows} choice={choice} onChange={setChoice} folderId="twb-folder" hostId="twb-host" autoFocus={!choice.row} />
             <div className="field">
               <label htmlFor="twb-agent">Agente</label>
               <select
                 id="twb-agent"
                 value={agent}
-                onChange={(e) => {
-                  setAgent(e.target.value as AgentId);
-                  setPicked(e.target.value as AgentId);
-                }}
+                onChange={(e) => setPicked(e.target.value as AgentId)}
               >
                 {agentOffer.map((a) => (
                   <option key={a.id} value={a.id}>

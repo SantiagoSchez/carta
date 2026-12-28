@@ -3621,6 +3621,10 @@ label,
   resize: vertical;
 }
 
+.twb-path {
+  overflow-wrap: anywhere;
+}
+
 .twb-actions .spacer {
   flex: 1;
 }

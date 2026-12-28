@@ -8,6 +8,10 @@ De la versión más reciente a la más antigua. Las versiones siguen [SemVer](ht
 
 - Licencia Apache 2.0: se puede usar, modificar y distribuir Carta si se conservan los avisos de `NOTICE`, con el autor y el enlace al repositorio.
 
+### Cambiado
+
+- «Abrir en twb» pide primero la carpeta, entre las de todas las máquinas conectadas, y después la máquina, entre las que la tienen. Una carpeta que está en varias sale una sola vez. Se propone la máquina menos cargada, y junto a cada una se ven sus tareas en curso y su límite (con twb 1.57 o posterior), en rojo si ya no le queda sitio, aunque se puede lanzar igual. De cada cuenta se recuerda la carpeta, ya no la máquina. El formulario de los botones de twb va igual, y los que ya tienes no cambian.
+
 ## 1.2.0 - 2026-12-26
 
 ### Añadido
