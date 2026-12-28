@@ -66,6 +66,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
 import { findAccount, type Account } from "./config.js";
 import { warmSession, withImap } from "./imap.js";
+import { inlinePart } from "./inline.js";
 import { decodeId, encodeId, type MessageRef } from "./messages.js";
 import type { Context } from "./mcp.js";
 import type { Prefs } from "./prefs.js";
@@ -617,12 +618,19 @@ async function streamPart(ctx: PwaContext, id: string, part: string, download: b
   const { ref, msg } = stored(ctx, id);
   const known = [...msg.attachments, ...msg.inline].find((p) => p.part === part);
   if (!known) throw new HttpError(404, "Ese correo no tiene esa parte");
+  const headers = { ...attachmentHeaders(known.filename, known.contentType, download), "Cache-Control": "private, max-age=86400" };
+  const together = download ? null : await inlinePart(ctx, ref, msg, part);
+  if (together) {
+    res.writeHead(200, { ...headers, "Content-Length": String(together.length) });
+    res.end(together);
+    return;
+  }
   await withImap(account(ctx, ref.account), ctx.secrets, async (client) => {
     const lock = await client.getMailboxLock(ref.folder, { readOnly: true });
     try {
       const dl = await client.download(String(ref.uid), part, { uid: true });
       if (!("content" in dl) || !dl.content) throw new HttpError(404, "El servidor no tiene esa parte");
-      res.writeHead(200, { ...attachmentHeaders(known.filename, known.contentType, download), "Cache-Control": "private, max-age=86400" });
+      res.writeHead(200, headers);
       await pipeline(dl.content, res);
     } finally {
       lock.release();

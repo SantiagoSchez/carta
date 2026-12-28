@@ -15,6 +15,7 @@ De la versión más reciente a la más antigua. Las versiones siguen [SemVer](ht
 
 ### Corregido
 
+- Las imágenes incrustadas en un correo, como las de las firmas, salen todas a la vez y antes, en lugar de una detrás de otra.
 - Al eliminar, archivar, mover o posponer una conversación, deslizándola o con los botones, ya no vuelve a salir en la lista unos segundos mientras el servidor de correo termina. Se notaba sobre todo en el móvil, al deslizar varias seguidas. Tampoco vuelve un borrador que se está enviando.
 - Al marcar una conversación o darla por leída o no leída, ya no vuelve un momento a como estaba. Al fijarla, sube a su sitio al instante.
 - Después de deslizar una conversación, se abre al primer toque. Antes, el primero no hacía nada.

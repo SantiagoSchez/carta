@@ -29,6 +29,7 @@ const RAW_EML = Buffer.from(
 const mockImap = vi.hoisted(() => ({
   uidValidity: 42n,
   source: null as Buffer | null,
+  downloads: [] as string[][],
 }));
 
 vi.mock("../src/imap.js", async (orig) => {
@@ -39,6 +40,10 @@ vi.mock("../src/imap.js", async (orig) => {
       const client = {
         mailbox: { uidValidity: mockImap.uidValidity },
         getMailboxLock: async () => ({ release: () => undefined }),
+        downloadMany: async (_uid: string, parts: string[]) => {
+          mockImap.downloads.push(parts);
+          return Object.fromEntries(parts.map((p) => [p, { meta: {}, content: Buffer.from(`img${p}`) }]));
+        },
         fetchOne: async () => (mockImap.source ? { uid: 7, source: mockImap.source } : false),
       };
       return fn(client);
@@ -101,9 +106,12 @@ describe("GET /api/messages/:id/eml", () => {
         size: RAW_EML.length,
         snippet: "Hola, adjunto el acta.",
         bodyText: "Hola, adjunto el acta.",
-        bodyHtml: null,
+        bodyHtml: '<img src="cid:logo@ejemplo.es"><img src="cid:foto@ejemplo.es">',
         attachments: [],
-        inline: [],
+        inline: [
+          { part: "2", filename: "logo.png", contentType: "image/png", size: 10, cid: "logo@ejemplo.es" },
+          { part: "3", filename: "foto.png", contentType: "image/png", size: 10, cid: "foto@ejemplo.es" },
+        ],
       },
     ]);
     msgId = encodeId({ account: "estudio", folder: "INBOX", uidValidity: "42", uid: 7 });
@@ -146,6 +154,17 @@ describe("GET /api/messages/:id/eml", () => {
       `attachment; filename="Reunion Q4 2026.eml"; filename*=UTF-8''${encodeURIComponent("Reunión Q4 2026.eml")}`,
     );
     expect(Buffer.from(await res.arrayBuffer())).toEqual(RAW_EML);
+  });
+
+  it("sirve las imágenes incrustadas con una sola petición al servidor de correo", async () => {
+    mockImap.uidValidity = 42n;
+    const get = (part: string) => fetch(`${base}/api/messages/${encodeURIComponent(msgId)}/parts/${part}`, { headers: { Authorization: `Bearer ${ADMIN}` } });
+    const [a, b] = await Promise.all([get("2"), get("3")]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect(a.headers.get("content-type")).toBe("image/png");
+    expect(a.headers.get("cache-control")).toBe("private, max-age=86400");
+    expect([await a.text(), await b.text()]).toEqual(["img2", "img3"]);
+    expect(mockImap.downloads).toEqual([["2", "3"]]);
   });
 
   it("devuelve 409 si cambió UIDVALIDITY y 404 si el correo ya no existe", async () => {
