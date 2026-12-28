@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, messagesQuery, type ConversationSummary } from "./api";
+import { matchesConversation, PendingChanges, sortConversations, withChange, type ConversationChange, type Hold } from "./held";
 import type { Route } from "./route";
 
 const PAGE = 60;
@@ -18,9 +19,7 @@ export interface Filters {
 
 export const NO_FILTERS: Filters = { unread: false, flagged: false, attachments: false, toMe: false, mentions: false, sort: "date", ascending: false };
 
-export function matchesConversation(c: ConversationSummary, id: string | undefined): boolean {
-  return !!id && (c.id === id || !!c.messages?.some((m) => m.id === id));
-}
+export { matchesConversation };
 
 export function activeFilters(f: Filters): number {
   return [f.unread, f.flagged, f.attachments, f.toMe, f.mentions].filter(Boolean).length;
@@ -61,10 +60,21 @@ export function useMessageList(route: Route, version: number, filters: Filters) 
   /** Puede haber correos más antiguos en el servidor de correo, fuera de la copia. */
   const [older, setOlder] = useState(false);
   const extra = useRef(0);
+  const [held] = useState(() => new PendingChanges());
   const [error, setError] = useState<string | null>(null);
   const [reloads, setReloads] = useState(0);
   const params = query(route, filters);
   const key = JSON.stringify(params);
+  /** La lista lo pone para animar lo que se mueve: se llama justo antes de quitar, devolver o recolocar una conversación. */
+  const beforeMove = useRef<((lead?: string) => void) | null>(null);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  // Lo pospuesto va por la hora a la que vuelve, sin separar lo fijado.
+  const { sort, ascending } = filters;
+  const byPins = params.view !== "snoozed";
+  const arrange = (list: ConversationSummary[]) => (byPins ? sortConversations(list, sort, sort === "date" ? !ascending : ascending) : list);
+  const arrangeRef = useRef(arrange);
+  arrangeRef.current = arrange;
 
   useEffect(() => {
     let cancelled = false;
@@ -73,11 +83,13 @@ export function useMessageList(route: Route, version: number, filters: Filters) 
     const size = Math.max(PAGE, Math.ceil(items.length / PAGE) * PAGE + extra.current);
     extra.current = 0;
     const pages = Array.from({ length: Math.ceil(size / MAX) }, (_, i) => ({ offset: i * MAX, limit: Math.min(MAX, size - i * MAX) }));
+    const requestedAt = held.request();
     Promise.all(pages.map((page) => api<Page>(messagesQuery({ ...params, ...page }))))
       .then((rs) => {
         if (cancelled) return;
         const seen = new Set<string>();
-        setItems(rs.flatMap((r) => r.messages).filter((m) => !seen.has(m.id) && seen.add(m.id)));
+        const fresh = held.apply(rs.flatMap((r) => r.messages), requestedAt).filter((m) => !seen.has(m.id) && seen.add(m.id));
+        setItems(held.moving ? arrange(fresh) : fresh);
         setHasMore(rs.at(-1)!.messages.length === pages.at(-1)!.limit);
         setOlder(!!rs[0]!.older);
         setError(null);
@@ -94,10 +106,12 @@ export function useMessageList(route: Route, version: number, filters: Filters) 
   useEffect(() => setItems([]), [key]);
 
   const loadMore = useCallback(async () => {
+    const requestedAt = held.request();
     const r = await api<Page>(messagesQuery({ ...JSON.parse(key), limit: PAGE, offset: items.length }));
-    setItems((prev) => [...prev, ...r.messages.filter((m) => !prev.some((p) => p.id === m.id))]);
+    const fresh = held.apply(r.messages, requestedAt);
+    setItems((prev) => [...prev, ...fresh.filter((m) => !prev.some((p) => p.id === m.id))]);
     setHasMore(r.messages.length === PAGE);
-  }, [items.length, key]);
+  }, [items.length, key, held]);
 
   /** Trae del servidor de correo la siguiente tanda de antiguos de esta bandeja, carpeta o etiqueta. */
   const { view, account, folder, label } = route;
@@ -108,33 +122,55 @@ export function useMessageList(route: Route, version: number, filters: Filters) 
     return r;
   }, [view, account, folder, label]);
 
-  const patch = useCallback((id: string, change: Partial<ConversationSummary>) => {
-    setItems((prev) =>
-      prev.map((m) => {
-        if (!matchesConversation(m, id)) return m;
-        let messages = m.messages;
-        if (messages) {
-          messages = messages.map((child) => {
-            const next = { ...child };
-            if (change.unread === false) next.unread = false;
-            else if (change.unread === true && child.id === id) next.unread = true;
-            if (change.flagged !== undefined && child.id === id) next.flagged = change.flagged;
-            return next;
-          });
-        }
-        return { ...m, ...change, ...(messages ? { messages } : {}) };
-      }),
-    );
-  }, []);
+  /** Cambia las marcas ya, y no deja que una recarga las devuelva a como estaban mientras el servidor termina. */
+  const change = useCallback(
+    (id: string, values: ConversationChange): Hold => {
+      const item = itemsRef.current.find((m) => matchesConversation(m, id));
+      const patch = (v: ConversationChange) => {
+        if (v.pinned !== undefined) beforeMove.current?.(item?.id);
+        setItems((prev) => {
+          const next = prev.map((m) => (matchesConversation(m, id) ? withChange(m, id, v) : m));
+          return v.pinned === undefined ? next : arrangeRef.current(next);
+        });
+      };
+      patch(values);
+      const pending = held.change([id, ...(item ? [item.id, ...(item.messages ?? []).map((m) => m.id)] : [])], id, values);
+      return {
+        done: pending.done,
+        cancel: () => {
+          const undone = pending.cancel();
+          const before = item && Object.fromEntries(Object.keys(undone).map((k) => [k, item[k as keyof ConversationChange]]));
+          if (before) patch(before);
+          setReloads((n) => n + 1);
+          return undone;
+        },
+      };
+    },
+    [held],
+  );
 
-  const remove = useCallback((id: string) => setItems((prev) => prev.filter((m) => !matchesConversation(m, id))), []);
+  const remove = useCallback((id: string) => {
+    beforeMove.current?.();
+    setItems((prev) => prev.filter((m) => !matchesConversation(m, id)));
+  }, []);
+  /** La quita ya, y no deja que una recarga la devuelva mientras el servidor termina (ver held.ts). */
+  const hold = useCallback(
+    (id: string): Hold => {
+      const item = items.find((m) => matchesConversation(m, id));
+      remove(id);
+      return held.hold([id, ...(item ? [item.id, ...(item.messages ?? []).map((m) => m.id)] : [])]);
+    },
+    [items, remove, held],
+  );
   /** Vuelve a poner en su sitio una conversación quitada (al deshacer), hasta que la recarga traiga la buena. */
   const restore = useCallback(
-    (item: ConversationSummary, index: number) =>
-      setItems((prev) => (prev.some((m) => m.id === item.id) ? prev : [...prev.slice(0, index), item, ...prev.slice(index)])),
+    (item: ConversationSummary, index: number) => {
+      beforeMove.current?.(item.id);
+      setItems((prev) => (prev.some((m) => m.id === item.id) ? prev : [...prev.slice(0, index), item, ...prev.slice(index)]));
+    },
     [],
   );
   const reload = useCallback(() => setReloads((n) => n + 1), []);
 
-  return { items, loading, hasMore, older, error, loadMore, loadOlder, patch, remove, restore, reload };
+  return { items, loading, hasMore, older, error, loadMore, loadOlder, change, remove, hold, restore, reload, beforeMove };
 }

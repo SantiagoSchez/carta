@@ -262,19 +262,26 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
       const item = idx >= 0 ? list.items[idx] : undefined;
       const next = idx >= 0 ? (list.items[idx + 1] ?? list.items[idx - 1]) : undefined;
       const wasOpen = item ? matchesConversation(item, startRoute.m) : startRoute.m === msg.id;
+      const held = item && list.hold(msg.id);
       if (opts.removeFromList) {
-        if (item) list.remove(msg.id);
         if (wasOpen) go({ ...startRoute, m: matchMedia("(min-width: 761px)").matches ? next?.id : undefined }, true);
       }
       const sameView = () => {
         const cur = routeRef.current;
         return cur.page === startRoute.page && cur.view === startRoute.view && cur.account === startRoute.account && cur.folder === startRoute.folder && cur.label === startRoute.label && cur.q === startRoute.q && cur.scope === startRoute.scope;
       };
+      const putBack = () => {
+        held?.cancel();
+        if (!item) return;
+        if (sameView()) list.restore(item, Math.max(idx, 0));
+        else list.reload();
+      };
       const deliver = async (id: number) => {
         pending.current++;
         updateOutbox(id, { left: 0, undo: undefined });
         try {
           await api(`/api/messages/${encodeURIComponent(msg.id)}/send`, { method: "POST" });
+          held?.done();
           setDraftPending(msg.id, false);
           if (!opts.removeFromList && routeRef.current.m === msg.id && opts.fallbackId) {
             go({ ...routeRef.current, m: opts.fallbackId }, true);
@@ -283,7 +290,7 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
           void refresh(true);
         } catch (e) {
           setDraftPending(msg.id, false);
-          if (item && sameView()) list.restore(item, Math.max(idx, 0));
+          putBack();
           say(`No se ha enviado: ${(e as Error).message}`, true, { label: "Editar", run: () => compose(`draft:${msg.id}`) }, 20000);
         } finally {
           pending.current--;
@@ -310,7 +317,7 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
         pending.current--;
         updateOutbox(id, null);
         setDraftPending(msg.id, false);
-        if (item && sameView()) list.restore(item, Math.max(idx, 0));
+        putBack();
         if (opts.removeFromList && sameView()) go({ ...routeRef.current, m: msg.id }, true);
         say("Envío cancelado");
       };
@@ -342,15 +349,17 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
       const item = list.items[i];
       const next = list.items[i + 1] ?? list.items[i - 1];
       const wasOpen = item ? matchesConversation(item, route.m) : route.m === id;
-      list.remove(id);
+      const held = list.hold(id);
       if (wasOpen) go({ ...route, m: matchMedia("(min-width: 761px)").matches ? next?.id : undefined }, true);
       try {
         const res = await api<{ undo?: unknown; sender?: string | null }>(`/api/messages/${encodeURIComponent(id)}/${kind}`, {
           method: "POST",
           body: { thread: route.view !== "drafts", ...(to ? { to: to.path, label: route.label } : {}) },
         });
+        held.done();
         const undo = async () => {
           setToast(null);
+          held.cancel();
           if (item) list.restore(item, Math.max(i, 0));
           try {
             await api("/api/undo", { method: "POST", body: res.undo });
@@ -374,8 +383,9 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
                   ? `Movida a la bandeja de entrada · Los próximos de ${res.sender} irán ahí`
                   : "Movida a la bandeja de entrada";
         say(doneText, false, res.undo ? { label: "Deshacer", run: () => void undo() } : undefined, 8000);
-        void refresh();
+        void refresh(true);
       } catch (e) {
+        held.cancel();
         const verb = kind === "move" ? "mover" : kind === "trash" ? "eliminar" : kind === "archive" ? "archivar" : kind === "junk" ? "marcar como no deseado" : "mover a la bandeja";
         say(`No se ha podido ${verb}: ${(e as Error).message}`, true);
         list.reload();
@@ -394,14 +404,15 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
       const i = list.items.findIndex((m) => matchesConversation(m, id));
       const item = list.items[i];
       const leaves = !route.q && (at ? route.view === "inbox" : route.view === "snoozed");
+      const held = leaves ? list.hold(id) : undefined;
       if (leaves) {
         const next = list.items[i + 1] ?? list.items[i - 1];
         const wasOpen = item ? matchesConversation(item, route.m) : route.m === id;
-        list.remove(id);
         if (wasOpen) go({ ...route, m: matchMedia("(min-width: 761px)").matches ? next?.id : undefined }, true);
       }
       const undo = async () => {
         setToast(null);
+        held?.cancel();
         if (item && leaves) list.restore(item, Math.max(i, 0));
         try {
           await set(before);
@@ -413,9 +424,11 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
       };
       try {
         await set(at ? at.toISOString() : null);
+        held?.done();
         say(at ? `Pospuesta: vuelve ${when(at)}` : "Ha vuelto a la bandeja", false, { label: "Deshacer", run: () => void undo() }, 8000);
         void refresh(true);
       } catch (e) {
+        held?.cancel();
         say(`No se ha podido ${at ? "posponer" : "devolver a la bandeja"}: ${(e as Error).message}`, true);
         list.reload();
       }
@@ -586,7 +599,7 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
                 go={go}
                 accounts={accounts}
                 version={version}
-                patch={list.patch}
+                change={list.change}
                 remove={list.remove}
                 reload={list.reload}
                 onRemove={removeTo}

@@ -11,6 +11,13 @@ De la versión más reciente a la más antigua. Las versiones siguen [SemVer](ht
 ### Cambiado
 
 - «Abrir en twb» pide primero la carpeta, entre las de todas las máquinas conectadas, y después la máquina, entre las que la tienen. Una carpeta que está en varias sale una sola vez. Se propone la máquina menos cargada, y junto a cada una se ven sus tareas en curso y su límite (con twb 1.57 o posterior), en rojo si ya no le queda sitio, aunque se puede lanzar igual. De cada cuenta se recuerda la carpeta, ya no la máquina. El formulario de los botones de twb va igual, y los que ya tienes no cambian.
+- Los gestos de la lista se ven: al eliminar o archivar, la conversación sale y se cierra el hueco; al fijarla, viaja hasta su sitio; al marcarla o dejarla sin leer, la marca aparece cuando la fila vuelve. Con los botones y al deshacer, las demás también se recolocan poco a poco. Si el sistema pide menos movimiento, no hay animaciones.
+
+### Corregido
+
+- Al eliminar, archivar, mover o posponer una conversación, deslizándola o con los botones, ya no vuelve a salir en la lista unos segundos mientras el servidor de correo termina. Se notaba sobre todo en el móvil, al deslizar varias seguidas. Tampoco vuelve un borrador que se está enviando.
+- Al marcar una conversación o darla por leída o no leída, ya no vuelve un momento a como estaba. Al fijarla, sube a su sitio al instante.
+- Después de deslizar una conversación, se abre al primer toque. Antes, el primero no hacía nada.
 
 ## 1.2.0 - 2026-12-26
 
