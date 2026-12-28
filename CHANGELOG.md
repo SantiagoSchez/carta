@@ -8,6 +8,10 @@ De la versión más reciente a la más antigua. Las versiones siguen [SemVer](ht
 
 - Licencia Apache 2.0: se puede usar, modificar y distribuir Carta si se conservan los avisos de `NOTICE`, con el autor y el enlace al repositorio.
 
+### Corregido
+
+- Al eliminar, archivar, mover o posponer una conversación, deslizándola o con los botones, ya no vuelve a salir en la lista unos segundos mientras el servidor de correo termina. Se notaba sobre todo en el móvil, al deslizar varias seguidas. Tampoco vuelve un borrador que se está enviando.
+
 ## 1.2.0 - 2026-12-26
 
 ### Añadido

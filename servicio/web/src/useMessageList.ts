@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, messagesQuery, type ConversationSummary } from "./api";
+import { HeldConversations, type Hold } from "./held";
 import type { Route } from "./route";
 
 const PAGE = 60;
@@ -61,6 +62,7 @@ export function useMessageList(route: Route, version: number, filters: Filters) 
   /** Puede haber correos más antiguos en el servidor de correo, fuera de la copia. */
   const [older, setOlder] = useState(false);
   const extra = useRef(0);
+  const [held] = useState(() => new HeldConversations());
   const [error, setError] = useState<string | null>(null);
   const [reloads, setReloads] = useState(0);
   const params = query(route, filters);
@@ -73,11 +75,12 @@ export function useMessageList(route: Route, version: number, filters: Filters) 
     const size = Math.max(PAGE, Math.ceil(items.length / PAGE) * PAGE + extra.current);
     extra.current = 0;
     const pages = Array.from({ length: Math.ceil(size / MAX) }, (_, i) => ({ offset: i * MAX, limit: Math.min(MAX, size - i * MAX) }));
+    const requestedAt = held.request();
     Promise.all(pages.map((page) => api<Page>(messagesQuery({ ...params, ...page }))))
       .then((rs) => {
         if (cancelled) return;
         const seen = new Set<string>();
-        setItems(rs.flatMap((r) => r.messages).filter((m) => !seen.has(m.id) && seen.add(m.id)));
+        setItems(held.filter(rs.flatMap((r) => r.messages), requestedAt).filter((m) => !seen.has(m.id) && seen.add(m.id)));
         setHasMore(rs.at(-1)!.messages.length === pages.at(-1)!.limit);
         setOlder(!!rs[0]!.older);
         setError(null);
@@ -94,10 +97,12 @@ export function useMessageList(route: Route, version: number, filters: Filters) 
   useEffect(() => setItems([]), [key]);
 
   const loadMore = useCallback(async () => {
+    const requestedAt = held.request();
     const r = await api<Page>(messagesQuery({ ...JSON.parse(key), limit: PAGE, offset: items.length }));
-    setItems((prev) => [...prev, ...r.messages.filter((m) => !prev.some((p) => p.id === m.id))]);
+    const fresh = held.filter(r.messages, requestedAt);
+    setItems((prev) => [...prev, ...fresh.filter((m) => !prev.some((p) => p.id === m.id))]);
     setHasMore(r.messages.length === PAGE);
-  }, [items.length, key]);
+  }, [items.length, key, held]);
 
   /** Trae del servidor de correo la siguiente tanda de antiguos de esta bandeja, carpeta o etiqueta. */
   const { view, account, folder, label } = route;
@@ -128,6 +133,15 @@ export function useMessageList(route: Route, version: number, filters: Filters) 
   }, []);
 
   const remove = useCallback((id: string) => setItems((prev) => prev.filter((m) => !matchesConversation(m, id))), []);
+  /** La quita ya, y no deja que una recarga la devuelva mientras el servidor termina (ver held.ts). */
+  const hold = useCallback(
+    (id: string): Hold => {
+      const item = items.find((m) => matchesConversation(m, id));
+      remove(id);
+      return held.hold([id, ...(item ? [item.id, ...(item.messages ?? []).map((m) => m.id)] : [])]);
+    },
+    [items, remove, held],
+  );
   /** Vuelve a poner en su sitio una conversación quitada (al deshacer), hasta que la recarga traiga la buena. */
   const restore = useCallback(
     (item: ConversationSummary, index: number) =>
@@ -136,5 +150,5 @@ export function useMessageList(route: Route, version: number, filters: Filters) 
   );
   const reload = useCallback(() => setReloads((n) => n + 1), []);
 
-  return { items, loading, hasMore, older, error, loadMore, loadOlder, patch, remove, restore, reload };
+  return { items, loading, hasMore, older, error, loadMore, loadOlder, patch, remove, hold, restore, reload };
 }
