@@ -3,6 +3,7 @@ import { api, type Address, type ConversationSummary, type MailboxAccount, type 
 import { accountColor, avatarColor, dateGroup, initials, longDate, shortDate, who } from "./format";
 import type { ConversationChange, Hold } from "./held";
 import { Icon, type IconName } from "./Icon";
+import { COLLAPSE_MS, collapse, LEAVE_MS, reducedMotion, RETURN_MS, useListMotion } from "./motion";
 import { accountLabel, folderName, inInbox } from "./names";
 import { href, type Route } from "./route";
 import { activeFilters, matchesConversation, NO_FILTERS, type Filters } from "./useMessageList";
@@ -24,6 +25,7 @@ interface Props {
   onLoadOlder: () => Promise<void>;
   change: (id: string, values: ConversationChange) => Hold;
   reload: () => void;
+  beforeMove: React.RefObject<((lead?: string) => void) | null>;
   filters: Filters;
   setFilters: (f: Filters) => void;
   onMenu: () => void;
@@ -191,6 +193,10 @@ export function MessageList(p: Props) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const lastSyncedRouteM = useRef<string | undefined>(undefined);
   const paneRef = useRef<HTMLElement>(null);
+  const move = useListMotion(paneRef, p.items);
+  useEffect(() => {
+    p.beforeMove.current = move;
+  }, [p.beforeMove, move]);
   const activeId = p.activeMessage ?? route.m;
   const [swipe] = useSwipe();
   const can = (a: SwipeAction) => (p.unavailable.includes(a) ? "none" : a);
@@ -354,6 +360,7 @@ export function MessageList(p: Props) {
             {g.name && (
               <button
                 className="group-header"
+                data-motion={`grupo:${g.name}`}
                 aria-expanded={!isFolded}
                 onClick={() =>
                   setFolded((prev) => {
@@ -454,6 +461,13 @@ function Row({ c, route, go, activeId, onSelect, acc, from, lead, right, left, c
   const drag = useRef<{ x: number; y: number; horizontal?: boolean; dx: number; armed: boolean } | null>(null);
   const [dx, setDx] = useState<number | null>(null);
   const [leaving, setLeaving] = useState(0);
+  // Al soltar, la fila vuelve a su sitio y lo de debajo se queda como estaba hasta que lo tapa.
+  const [settling, setSettling] = useState<{ dx: number; action: SwipeAction; armed: boolean; look: ReturnType<typeof swipeLook> & { filled: boolean } } | null>(null);
+  const [acted, setActed] = useState<SwipeAction | null>(null);
+  const timers = useRef<{ settle?: number; act?: number }>({});
+  const itemRef = useRef<HTMLLIElement>(null);
+  const runRef = useRef(onRun);
+  runRef.current = onRun;
   const suppressClick = useRef(false);
   const hasThread = !!(c.messages && c.messages.length > 1);
   const isExpanded = hasThread && expanded;
@@ -462,13 +476,21 @@ function Row({ c, route, go, activeId, onSelect, acc, from, lead, right, left, c
   const offset = leaving || dx || 0;
   const action = offset > 0 ? right : offset < 0 ? left : "none";
   const armed = Math.abs(offset) >= ARM && action !== "none";
-  const look = swipeLook(action, c);
+  const look = { ...swipeLook(action, c), filled: action === "pin" ? !c.pinned : action === "flag" ? !c.flagged : false };
+  const under = offset !== 0 ? { dx: offset, action, armed, look } : settling;
+
+  const settle = () => {
+    if (action === "none") return;
+    setSettling({ dx: offset, action, armed, look });
+    clearTimeout(timers.current.settle);
+    timers.current.settle = window.setTimeout(() => setSettling(null), RETURN_MS);
+  };
 
   const onTouchStart = (e: React.TouchEvent) => {
     // Tras deslizar, el navegador no suele mandar el clic que se iba a ignorar: este toque ya es otro.
     suppressClick.current = false;
     const t = e.touches[0];
-    drag.current = t && t.clientX > EDGE ? { x: t.clientX, y: t.clientY, dx: 0, armed: false } : null;
+    drag.current = t && !leaving && t.clientX > EDGE ? { x: t.clientX, y: t.clientY, dx: 0, armed: false } : null;
   };
   const onTouchMove = (e: React.TouchEvent) => {
     const d = drag.current;
@@ -492,31 +514,37 @@ function Row({ c, route, go, activeId, onSelect, acc, from, lead, right, left, c
     if (!d?.horizontal) return;
     suppressClick.current = true;
     const side = d.dx > 0 ? right : left;
-    if (!d.armed || side === "none") {
-      setDx(null);
+    const run = (ms: number) => (reducedMotion() ? runRef.current(side) : void window.setTimeout(() => runRef.current(side), ms));
+    setDx(null);
+    if (!d.armed || side === "none") return settle();
+    if (side === "trash" || side === "archive") {
+      // Sale de la pantalla, se cierra el hueco y entonces desaparece de la lista.
+      setLeaving(Math.sign(d.dx) * innerWidth);
+      window.setTimeout(() => collapse(itemRef.current), LEAVE_MS);
+      run(LEAVE_MS + COLLAPSE_MS);
       return;
     }
-    if (side === "trash" || side === "archive") {
-      // Sale de la pantalla y luego desaparece de la lista.
-      setLeaving(Math.sign(d.dx) * innerWidth);
-      setDx(null);
-      window.setTimeout(() => onRun(side), 170);
-    } else {
-      setDx(null);
-      onRun(side);
-    }
+    settle();
+    // Fijar la lleva a otro sitio: primero vuelve al suyo.
+    if (side === "pin") return run(RETURN_MS);
+    setActed(side);
+    clearTimeout(timers.current.act);
+    timers.current.act = window.setTimeout(() => setActed(null), 700);
+    onRun(side);
   };
 
   return (
     <li
-      className={`message-item ${parentSelected ? "selected" : ""} ${isExpanded ? "expanded" : ""} ${c.pinned ? "pinned" : ""} ${c.unread ? "unread" : ""} ${dx !== null ? "dragging" : ""}`}
+      ref={itemRef}
+      data-motion={c.id}
+      className={`message-item ${acted ? `acted-${acted}` : ""} ${leaving ? "leaving" : ""} ${parentSelected ? "selected" : ""} ${isExpanded ? "expanded" : ""} ${c.pinned ? "pinned" : ""} ${c.unread ? "unread" : ""} ${dx !== null ? "dragging" : ""}`}
       style={{ "--acc": accountColor(acc?.color) } as React.CSSProperties}
     >
       <div className="message-head-wrap">
-        {offset !== 0 && action !== "none" && (
-          <span className={`swipe-bg ${offset > 0 ? "to-right" : "to-left"} act-${action} ${armed ? "armed" : ""}`} aria-hidden="true">
-            <Icon name={look.icon} size={22} filled={action === "pin" ? !c.pinned : action === "flag" ? !c.flagged : false} />
-            <span>{look.label}</span>
+        {under && under.action !== "none" && (
+          <span className={`swipe-bg ${under.dx > 0 ? "to-right" : "to-left"} act-${under.action} ${under.armed ? "armed" : ""}`} aria-hidden="true">
+            <Icon name={under.look.icon} size={22} filled={under.look.filled} />
+            <span>{under.look.label}</span>
           </span>
         )}
         <div className="message-row-shell" style={{ transform: offset ? `translateX(${offset}px)` : undefined }}>
@@ -546,6 +574,7 @@ function Row({ c, route, go, activeId, onSelect, acc, from, lead, right, left, c
             onTouchCancel={() => {
               drag.current = null;
               setDx(null);
+              settle();
             }}
             onClick={(e) => {
               if (suppressClick.current) {

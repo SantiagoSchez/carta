@@ -65,6 +65,8 @@ export function useMessageList(route: Route, version: number, filters: Filters) 
   const [reloads, setReloads] = useState(0);
   const params = query(route, filters);
   const key = JSON.stringify(params);
+  /** La lista lo pone para animar lo que se mueve: se llama justo antes de quitar, devolver o recolocar una conversación. */
+  const beforeMove = useRef<((lead?: string) => void) | null>(null);
   const itemsRef = useRef(items);
   itemsRef.current = items;
   // Lo pospuesto va por la hora a la que vuelve, sin separar lo fijado.
@@ -124,11 +126,13 @@ export function useMessageList(route: Route, version: number, filters: Filters) 
   const change = useCallback(
     (id: string, values: ConversationChange): Hold => {
       const item = itemsRef.current.find((m) => matchesConversation(m, id));
-      const patch = (v: ConversationChange) =>
+      const patch = (v: ConversationChange) => {
+        if (v.pinned !== undefined) beforeMove.current?.(item?.id);
         setItems((prev) => {
           const next = prev.map((m) => (matchesConversation(m, id) ? withChange(m, id, v) : m));
           return v.pinned === undefined ? next : arrangeRef.current(next);
         });
+      };
       patch(values);
       const pending = held.change([id, ...(item ? [item.id, ...(item.messages ?? []).map((m) => m.id)] : [])], id, values);
       return {
@@ -145,7 +149,10 @@ export function useMessageList(route: Route, version: number, filters: Filters) 
     [held],
   );
 
-  const remove = useCallback((id: string) => setItems((prev) => prev.filter((m) => !matchesConversation(m, id))), []);
+  const remove = useCallback((id: string) => {
+    beforeMove.current?.();
+    setItems((prev) => prev.filter((m) => !matchesConversation(m, id)));
+  }, []);
   /** La quita ya, y no deja que una recarga la devuelva mientras el servidor termina (ver held.ts). */
   const hold = useCallback(
     (id: string): Hold => {
@@ -157,11 +164,13 @@ export function useMessageList(route: Route, version: number, filters: Filters) 
   );
   /** Vuelve a poner en su sitio una conversación quitada (al deshacer), hasta que la recarga traiga la buena. */
   const restore = useCallback(
-    (item: ConversationSummary, index: number) =>
-      setItems((prev) => (prev.some((m) => m.id === item.id) ? prev : [...prev.slice(0, index), item, ...prev.slice(index)])),
+    (item: ConversationSummary, index: number) => {
+      beforeMove.current?.(item.id);
+      setItems((prev) => (prev.some((m) => m.id === item.id) ? prev : [...prev.slice(0, index), item, ...prev.slice(index)]));
+    },
     [],
   );
   const reload = useCallback(() => setReloads((n) => n + 1), []);
 
-  return { items, loading, hasMore, older, error, loadMore, loadOlder, change, remove, hold, restore, reload };
+  return { items, loading, hasMore, older, error, loadMore, loadOlder, change, remove, hold, restore, reload, beforeMove };
 }
