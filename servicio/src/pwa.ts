@@ -50,11 +50,11 @@
 //   POST   /api/view-keys                    {paths}  firma esas rutas de adjuntos para abrirlas sin la cookie (?key=) → {keys}
 //   GET    /api/contacts?q=&limit=           direcciones para autocompletar, de la copia local
 //   GET    /api/twb                          si hay token de twb y qué permite (lo prueba contra twb; ?check=0, sin probarlo)
+//   PUT    /api/twb/browser-url              {url}  la dirección con la que el navegador abre twb, para enseñar su diálogo ("", la del servidor)
 //   PUT    /api/twb/token, DELETE …          {token}  guarda el token de twb (de lectura y escritura) o lo quita
 //   GET    /api/twb/targets                  las máquinas de twb, sus carpetas, su agente y su carga, para «Abrir en twb»
 //   GET    /api/twb/branches?host&folder&sub las ramas de origin de esa carpeta, para la rama base de un worktree
-//   POST   /api/twb/tasks                    {id, host, folder, sub? | temp, prompt, agent?, skipPermissions?, worktree?, base?,
-//                                            run: queue|now}  ver twb.ts
+//   POST   /api/twb/tasks                    {id, request}  lanza lo que pide el diálogo de twb sobre ese correo (ver twb.ts)
 //   GET    /api/twb/actions, PUT …           {actions}  los botones de twb de la barra del lector (Ajustes › twb)
 //   POST   /api/twb/actions/:action/run      {id, context?}  lanza el botón sobre ese correo (con contexto adicional opcional)
 //   GET    /api/events                       avisos (Server-Sent Events): «changed» si cambian los correos, «sync» si
@@ -83,7 +83,7 @@ import type { Scheduled } from "./scheduled.js";
 import type { Snoozer } from "./snooze.js";
 import type { Tracking } from "./tracking.js";
 import { attachmentHeaders, boolField, field, HttpError, readJson, send } from "./web.js";
-import { actionTask, mailOrigin, parseActions, TaskBody, Twb } from "./twb.js";
+import { actionTask, browserUrl, mailOrigin, parseActions, parseBrowserUrl, TaskBody, Twb, type TwbStatus } from "./twb.js";
 import { z } from "zod";
 
 export interface PwaContext extends Context {
@@ -1055,11 +1055,18 @@ export async function handlePwa(ctx: PwaContext, req: IncomingMessage, res: Serv
   }
   if (resource === "twb") {
     const twb = new Twb(ctx.secrets);
-    if (!id && method === "GET") return ok(url.searchParams.get("check") === "0" ? twb.configured() : await twb.status());
-    if (id === "token" && method === "PUT") return ok(await twb.setToken(field(await readJson(req, 10_000), "token")));
+    const withUrl = (status: TwbStatus) => ok({ ...status, browserUrl: browserUrl(ctx.prefs.twbBrowserUrl()) });
+    if (!id && method === "GET") return withUrl(url.searchParams.get("check") === "0" ? twb.configured() : await twb.status());
+    if (id === "browser-url" && method === "PUT") {
+      const raw = ((await readJson(req, 10_000)) as { url?: unknown } | undefined)?.url;
+      if (typeof raw !== "string") throw new HttpError(400, "Falta «url»");
+      ctx.prefs.setTwbBrowserUrl(parseBrowserUrl(raw));
+      return withUrl(twb.configured());
+    }
+    if (id === "token" && method === "PUT") return withUrl(await twb.setToken(field(await readJson(req, 10_000), "token")));
     if (id === "token" && method === "DELETE") {
       twb.clearToken();
-      return ok(await twb.status());
+      return withUrl(await twb.status());
     }
     if (id === "targets" && method === "GET") return ok(await twb.targets());
     if (id === "actions" && !sub) {
@@ -1075,7 +1082,7 @@ export async function handlePwa(ctx: PwaContext, req: IncomingMessage, res: Serv
       const rawContext = (body as { context?: unknown } | undefined)?.context;
       if (rawContext !== undefined && typeof rawContext !== "string") throw new HttpError(400, "El contexto tiene que ser texto");
       const { msg } = stored(ctx, messageId);
-      return ok(await twb.addTask(mailOrigin(messageId, msg, account(ctx, msg.account).address), actionTask(action, messageId, rawContext)));
+      return ok(await twb.addTask(mailOrigin(messageId, msg, account(ctx, msg.account).address), actionTask(action, rawContext)));
     }
     if (id === "branches" && method === "GET") {
       const q = url.searchParams;
@@ -1086,13 +1093,9 @@ export async function handlePwa(ctx: PwaContext, req: IncomingMessage, res: Serv
     }
     if (id === "tasks" && method === "POST") {
       const body = TaskBody.safeParse(await readJson(req, 100_000));
-      if (!body.success) {
-        // Los mensajes propios (worktree, prompt) en español; los de zod, por defecto, no.
-        const custom = body.error.issues.find((i) => i.code === "custom");
-        throw new HttpError(400, custom?.message ?? "Faltan la máquina, la carpeta o el correo");
-      }
+      if (!body.success) throw new HttpError(400, "Faltan el correo, la máquina, la carpeta o el prompt");
       const { msg } = stored(ctx, body.data.id);
-      return ok(await twb.addTask(mailOrigin(body.data.id, msg, account(ctx, msg.account).address), body.data));
+      return ok(await twb.addTask(mailOrigin(body.data.id, msg, account(ctx, msg.account).address), body.data.request));
     }
     return false;
   }

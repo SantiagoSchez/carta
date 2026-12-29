@@ -10,7 +10,7 @@ De la versión más reciente a la más antigua. Las versiones siguen [SemVer](ht
 
 ### Cambiado
 
-- «Abrir en twb» pide primero la carpeta, entre las de todas las máquinas conectadas, y después la máquina, entre las que la tienen. Una carpeta que está en varias sale una sola vez. Se propone la máquina menos cargada, y junto a cada una se ven sus tareas en curso y su límite (con twb 1.57 o posterior), en rojo si ya no le queda sitio, aunque se puede lanzar igual. De cada cuenta se recuerda la carpeta, ya no la máquina. El formulario de los botones de twb va igual, y los que ya tienes no cambian.
+- «Abrir en twb» usa el diálogo del propio twb, con sus listas, sus mascotas y sus colores, claro u oscuro como Carta. Pide primero la carpeta, entre las de todas las máquinas conectadas, y después la máquina, entre las que la tienen: propone la menos cargada, y junto a cada una se ven sus tareas en curso y su límite. De cada cuenta se recuerda la carpeta, ya no la máquina. El destino de los botones de twb se elige con el mismo diálogo, y los que ya tienes no cambian. Hace falta twb 1.58 o posterior, y que el navegador pueda abrirlo: si entras en él con otra dirección que la del servidor del correo, escríbela en Ajustes › twb.
 - Los gestos de la lista se ven: al eliminar o archivar, la conversación sale y se cierra el hueco; al fijarla, viaja hasta su sitio; al marcarla o dejarla sin leer, la marca aparece cuando la fila vuelve. Con los botones y al deshacer, las demás también se recolocan poco a poco. Si el sistema pide menos movimiento, no hay animaciones.
 
 ### Corregido

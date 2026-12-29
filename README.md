@@ -119,7 +119,7 @@ Después basta con pedírselo: «¿qué tengo sin leer de hoy?», «resúmeme es
 El MCP consulta los buzones en directo, así que llega a todo el historial y no solo a los últimos 90 días.
 ### Desde un correo, con twb
 
-**«Abrir en twb»** lanza una sesión de Claude Code o Antigravity en [twb](https://github.com/SantiagoSchez/tmux-web-bridge) con el correo que estás leyendo: eliges carpeta, máquina (se propone la menos cargada de las que la tienen), prompt y si va a la cola o empieza ya.
+**«Abrir en twb»** lanza una sesión de Claude Code, Antigravity o GitHub Copilot CLI en [twb](https://github.com/SantiagoSchez/tmux-web-bridge) con el correo que estás leyendo: eliges carpeta, máquina (se propone la menos cargada de las que la tienen), prompt y si va a la cola o empieza ya.
 
 Los **botones de twb** hacen lo mismo con un solo toque. Se crean en Ajustes › twb, cada uno con su nombre, su prompt y su destino. Para conectarlo, sigue [estos pasos](#5-conecta-twb-opcional).
 
@@ -239,13 +239,14 @@ Para que Claude use el correo, [conecta el MCP](#desde-claude-code).
 
 ### 5. Conecta twb (opcional)
 
-Solo si usas [twb](https://github.com/SantiagoSchez/tmux-web-bridge) 1.51 o posterior (1.52 para lanzar tareas en una carpeta temporal, 1.57 para ver la carga de cada máquina). Sin él, «Abrir en twb» no sale y lo demás funciona igual.
+Solo si usas [twb](https://github.com/SantiagoSchez/tmux-web-bridge) 1.58 o posterior, que trae el diálogo con el que se lanzan las tareas. Sin él, «Abrir en twb» no sale y lo demás funciona igual.
 
 1. Pon la dirección de tu twb en `MAIL_TWB_URL`, en `.env`, y ejecuta `docker compose up -d`. El servidor del correo tiene que poder llegar a ella.
 2. En twb, crea un token de **lectura y escritura** en Ajustes › Tokens de acceso. Se enseña una sola vez.
 3. En el correo, pégalo en Ajustes › twb. Se comprueba al guardarlo.
-4. [Añade el MCP](#desde-claude-code) en cada máquina de twb donde vayas a lanzar tareas: twb solo recibe la dirección del correo, y el agente lo lee con el MCP.
-5. Si quieres, crea tus botones en Ajustes › twb.
+4. Si en el navegador entras en twb con otra dirección que la de `MAIL_TWB_URL`, escríbela en Ajustes › twb: Carta enseña el diálogo de tu twb, y el navegador tiene que poder abrirlo. Si Carta va por `https`, twb también.
+5. [Añade el MCP](#desde-claude-code) en cada máquina de twb donde vayas a lanzar tareas: twb solo recibe la dirección del correo, y el agente lo lee con el MCP.
+6. Si quieres, crea tus botones en Ajustes › twb.
 
 ### Seguimiento de aperturas (opcional)
 

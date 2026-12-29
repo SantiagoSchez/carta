@@ -3421,6 +3421,34 @@ label,
   background: rgb(0 0 0 / 0.35);
 }
 
+/* El diálogo de twb, en un iframe que ocupa la ventana: el velo y la tarjeta los pinta él. */
+.twb-frame {
+  position: fixed;
+  inset: 0 auto auto 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: hidden;
+}
+
+.twb-frame::backdrop {
+  background: transparent;
+}
+
+/* Con otro esquema que el de su página, el navegador pinta opaco el iframe. */
+.twb-frame iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  color-scheme: light;
+}
+
 /* «Mover a…» */
 
 .move-list {
@@ -3635,7 +3663,6 @@ label,
   white-space: nowrap;
 }
 
-.twb-dialog select,
 .twb-dialog input,
 .twb-dialog textarea {
   width: 100%;
@@ -3679,11 +3706,6 @@ label,
 
 .twb-check code {
   font-size: 0.8125rem;
-}
-
-.twb-dialog .row select {
-  flex: 1;
-  min-width: 0;
 }
 
 /* Botones de twb (Ajustes › twb), en la fila de twb de la barra del lector. */

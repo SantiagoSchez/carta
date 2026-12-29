@@ -828,6 +828,38 @@ function SendingTab() {
 
 // twb
 
+/** La dirección con la que el navegador abre twb, para enseñar su diálogo. */
+function TwbAddress({ status }: { status: TwbStatus }) {
+  const [url, setUrl] = useState(status.browserUrl);
+  const action = useAction();
+  const save = (e: FormEvent) => {
+    e.preventDefault();
+    void action.run(async () => {
+      const r = await api<TwbStatus>("/api/twb/browser-url", { method: "PUT", body: { url } });
+      // La política de seguridad de la página lleva esta dirección: vale al volver a cargarla.
+      if (r.browserUrl !== status.browserUrl) location.reload();
+      else setUrl(r.browserUrl);
+      return "Dirección guardada.";
+    });
+  };
+  return (
+    <div className="stack small">
+      <h2>Dirección en el navegador</h2>
+      <p className="muted">
+        El diálogo para lanzar tareas es el de tu twb, así que este navegador tiene que poder abrirlo: escribe la dirección con la que entras en él. Si la dejas vacía, se usa la del
+        servidor del correo. Vale en todos los dispositivos.
+      </p>
+      <form className="row wrap" onSubmit={save}>
+        <input type="text" inputMode="url" autoCapitalize="none" autoComplete="off" spellCheck={false} placeholder="https://twb.example.com" aria-label="Dirección de twb en el navegador" value={url} onChange={(e) => setUrl(e.target.value)} />
+        <button type="submit" className="secondary" disabled={action.busy || url.trim() === status.browserUrl}>
+          Guardar la dirección
+        </button>
+      </form>
+      <Feedback message={action.message} />
+    </div>
+  );
+}
+
 function TwbTab() {
   const [status, setStatus] = useState<TwbStatus | null>(null);
   const [token, setToken] = useState("");
@@ -884,7 +916,8 @@ function TwbTab() {
         </form>
         <Feedback message={action.message} />
       </div>
-      {status?.configured && <ActionsSettings />}
+      {status?.configured && <TwbAddress key={status.browserUrl} status={status} />}
+      {status?.configured && <ActionsSettings url={status.browserUrl} />}
       <div className="stack small">
         <h2>Prompt por defecto</h2>
         <p className="muted">Con el que se abre el diálogo de «Abrir en twb». {"{url}"} se cambia por el enlace al correo, con el que el agente lo lee por el MCP del correo. Se guarda en este dispositivo.</p>

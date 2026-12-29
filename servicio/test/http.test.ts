@@ -310,10 +310,25 @@ describe("la PWA estática", () => {
     expect(await page.text()).toContain("<title>Correo</title>");
     expect(page.headers.get("content-security-policy")).toContain("script-src 'self'");
     expect(page.headers.get("cache-control")).toBe("no-cache");
+    expect(page.headers.get("content-security-policy")).toContain("frame-src 'self';");
     const asset = await fetch(`${base}/assets/app-123.js`);
     expect(asset.headers.get("cache-control")).toContain("immutable");
     expect((await fetch(`${base}/assets/no-existe.js`)).status).toBe(404);
     expect((await fetch(`${base}/..%2f..%2fetc%2fpasswd`)).status).not.toBe(200);
+  });
+
+  it("con twb conectado, su política deja enseñar el diálogo de la dirección de Ajustes", async () => {
+    ctx.secrets.set("twb.token", "twbt_x");
+    const put = (url: unknown) => api("/api/twb/browser-url", { method: "PUT", token: ADMIN, body: JSON.stringify({ url }) });
+    const policy = async () => (await fetch(`${base}/bandeja`)).headers.get("content-security-policy");
+    expect(await (await put("twb.example.com/panel")).json()).toMatchObject({ configured: true, browserUrl: "https://twb.example.com" });
+    expect(await policy()).toContain("frame-src 'self' https://twb.example.com;");
+    expect((await put("no vale")).status).toBe(400);
+    expect((await put(7)).status).toBe(400);
+    expect(await policy()).toContain("https://twb.example.com;");
+    expect((await put("")).status).toBe(200);
+    expect(await policy()).not.toContain("twb.example.com");
+    ctx.secrets.delete("twb.token");
   });
 });
 

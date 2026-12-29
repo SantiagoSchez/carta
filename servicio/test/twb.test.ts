@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FileSecretStore } from "../src/secrets.js";
-import { actionTask, mailOrigin, messageUrl, parseActions, parseMessageUrl, TaskBody, Twb, TWB_TOKEN_KEY } from "../src/twb.js";
+import { actionTask, browserUrl, mailOrigin, messageUrl, parseActions, parseBrowserUrl, parseMessageUrl, TaskBody, Twb, TWB_TOKEN_KEY, type TaskRequest } from "../src/twb.js";
 import { HttpError } from "../src/web.js";
 
 interface Call {
@@ -103,56 +103,47 @@ describe("twb: el token", () => {
   });
 });
 
+describe("twb: la dirección en el navegador", () => {
+  it("se queda con el origen, con https si no dice nada, y rechaza lo que no es una dirección", () => {
+    expect(parseBrowserUrl(" twb.example.com ")).toBe("https://twb.example.com");
+    expect(parseBrowserUrl("http://localhost:7000/panel?x=1")).toBe("http://localhost:7000");
+    expect(parseBrowserUrl("  ")).toBe("");
+    for (const bad of ["javascript://x", "https://", "https://ana:clave@twb.example.com", "twb example", "https://a.example; script-src *"]) expect(() => parseBrowserUrl(bad)).toThrow(/no vale/);
+  });
+
+  it("sin la de Ajustes vale la del servidor; una mal puesta no rompe nada", () => {
+    expect(browserUrl("https://otra.example")).toBe("https://otra.example");
+    expect(browserUrl("")).toBe("https://twb.example.com");
+    process.env.MAIL_TWB_URL = "twb.example.com";
+    expect(browserUrl("")).toBe("");
+  });
+});
+
 describe("twb: tareas", () => {
-  const body: TaskBody = { id: "abc", host: "linux-box", folder: "~/Projects", sub: "my-app", prompt: "Revisa el correo {url} y contesta", run: "queue" };
+  const request: TaskRequest = { host: "linux-box", target: { folder: "~/Projects", sub: "my-app" }, prompt: "Revisa el correo {url} y contesta", run: "queue" };
   const origin = { kind: "mail" as const, account: "a@x.com", messageId: "m@x", title: "Hola", url: "https://mail.example.com/?m=abc&mid=m%40x" };
 
-  it("manda el origen, el destino y el prompt con la dirección del correo", async () => {
+  it("manda la petición del diálogo con el origen y la dirección del correo en el prompt, y devuelve lo que diga twb", async () => {
     secrets.set(TWB_TOKEN_KEY, "twbt_x");
-    const twb = fakeTwb(() => ({ status: 200, body: { task: { id: "t1", column: "inbox" }, place: 2 } }));
-    expect(await new Twb(secrets, twb.fetchFn).addTask(origin, body)).toEqual({ place: 2, followed: undefined, task: { column: "inbox", window: undefined, error: undefined, warnings: [] } });
-    expect(twb.calls[0]).toMatchObject({
-      url: "https://twb.example.com/api/ext/tasks",
-      method: "POST",
-      body: { origin, host: "linux-box", target: { folder: "~/Projects", sub: "my-app" }, prompt: `Revisa el correo ${origin.url} y contesta`, run: "queue" },
-    });
+    const answer = { task: { id: "t1", column: "inbox" }, place: 2 };
+    const twb = fakeTwb(() => ({ status: 200, body: answer }));
+    expect(await new Twb(secrets, twb.fetchFn).addTask(origin, { ...request, agent: "copilot", worktree: "feature/hola", base: "main" })).toEqual(answer);
+    expect(twb.calls[0]).toMatchObject({ url: "https://twb.example.com/api/ext/tasks", method: "POST" });
+    expect(twb.calls[0]?.body).toEqual({ origin, host: "linux-box", target: request.target, prompt: `Revisa el correo ${origin.url} y contesta`, agent: "copilot", worktree: "feature/hola", base: "main", run: "queue" });
   });
 
-  it("manda el agente, el worktree con su rama base y saltar permisos, y devuelve la ventana y los avisos", async () => {
+  it("el origen lo pone siempre el servidor", async () => {
     secrets.set(TWB_TOKEN_KEY, "twbt_x");
-    const twb = fakeTwb(() => ({ status: 200, body: { task: { id: "t1", column: "doing", window: { space: "my-app", windowName: "feature/hola", session: "s" }, warnings: ["Ojo"] } } }));
-    const r = await new Twb(secrets, twb.fetchFn).addTask(origin, { ...body, prompt: "", agent: "agy", skipPermissions: true, worktree: "feature/hola", base: "main", run: "now" });
-    expect(r.task).toEqual({ column: "doing", window: { space: "my-app", windowName: "feature/hola" }, error: undefined, warnings: ["Ojo"] });
-    expect(twb.calls[0]?.body).toMatchObject({ prompt: "", agent: "agy", skipPermissions: true, worktree: "feature/hola", base: "main", run: "now" });
+    const twb = fakeTwb(() => ({ status: 200, body: {} }));
+    await new Twb(secrets, twb.fetchFn).addTask(origin, { ...request, origin: { kind: "own" } });
+    expect(twb.calls[0]?.body).toMatchObject({ origin });
   });
 
-  it("sin worktree no manda la rama base", async () => {
-    secrets.set(TWB_TOKEN_KEY, "twbt_x");
-    const twb = fakeTwb(() => ({ status: 200, body: { task: { column: "inbox", warnings: [] }, place: 1 } }));
-    await new Twb(secrets, twb.fetchFn).addTask(origin, { ...body, base: "main" });
-    expect(twb.calls[0]?.body).not.toHaveProperty("base");
-  });
-
-  it("valida la petición como twb: sin prompt solo con worktree, y nombres de worktree válidos", () => {
-    expect(TaskBody.safeParse({ ...body, prompt: " " }).success).toBe(false);
-    expect(TaskBody.safeParse({ ...body, prompt: "", worktree: "feature/1-x" }).success).toBe(true);
-    for (const bad of ["-x", "a b", "a/../b", "x".repeat(65)]) expect(TaskBody.safeParse({ ...body, worktree: bad }).success).toBe(false);
-  });
-
-  it("a una carpeta temporal manda { temp: true }, sin worktree ni rama base", async () => {
-    secrets.set(TWB_TOKEN_KEY, "twbt_x");
-    const twb = fakeTwb(() => ({ status: 200, body: { task: { column: "inbox", warnings: [] }, place: 1 } }));
-    await new Twb(secrets, twb.fetchFn).addTask(origin, { id: "abc", host: "linux-box", temp: true, prompt: "Revisa {url}", worktree: "feature/x", base: "main", run: "queue" });
-    expect(twb.calls[0]?.body).toMatchObject({ target: { temp: true }, prompt: `Revisa ${origin.url}` });
-    expect(twb.calls[0]?.body).not.toHaveProperty("worktree");
-    expect(twb.calls[0]?.body).not.toHaveProperty("base");
-  });
-
-  it("valida el destino: carpeta o temporal, y en la temporal el prompt es obligatorio", () => {
-    const { folder: _f, sub: _s, ...noFolder } = body;
-    expect(TaskBody.safeParse(noFolder).success).toBe(false);
-    expect(TaskBody.safeParse({ ...noFolder, temp: true }).success).toBe(true);
-    expect(TaskBody.safeParse({ ...noFolder, temp: true, prompt: "", worktree: "feature/x" }).success).toBe(false);
+  it("de la petición solo exige lo que usa, y conserva los campos que no conoce", () => {
+    const ok = TaskBody.safeParse({ id: "abc", request: { ...request, nuevo: 1 } });
+    expect(ok.data?.request).toEqual({ ...request, nuevo: 1 });
+    for (const bad of [{ host: "" }, { target: undefined }, { prompt: undefined }, { run: "otra" }]) expect(TaskBody.safeParse({ id: "abc", request: { ...request, ...bad } }).success).toBe(false);
+    expect(TaskBody.safeParse({ request }).success).toBe(false);
   });
 
   it("pide las ramas de la carpeta", async () => {
@@ -165,7 +156,7 @@ describe("twb: tareas", () => {
   it("pasa tal cual el 409 de una tarea repetida", async () => {
     secrets.set(TWB_TOKEN_KEY, "twbt_x");
     const twb = fakeTwb(() => ({ status: 409, body: { error: "Ese correo ya tiene una tarea en el Inbox" } }));
-    const err = await new Twb(secrets, twb.fetchFn).addTask(origin, body).catch((e: HttpError) => e);
+    const err = await new Twb(secrets, twb.fetchFn).addTask(origin, request).catch((e: HttpError) => e);
     expect(err).toMatchObject({ status: 409, message: "Ese correo ya tiene una tarea en el Inbox" });
   });
 
@@ -175,16 +166,11 @@ describe("twb: tareas", () => {
     expect(twb.calls).toHaveLength(0);
   });
 
-  it("las máquinas llegan con sus carpetas, su agente, su carga y los nombres de sus espacios abiertos", async () => {
+  it("las máquinas llegan al diálogo tal como las da twb", async () => {
     secrets.set(TWB_TOKEN_KEY, "twbt_x");
-    const twb = fakeTwb(() => ({
-      status: 200,
-      body: { tempTasks: true, hosts: [{ id: "h1", name: "linux-box", status: "online", agent: "claude", running: 2, limit: 4, spaces: [{ id: "s", name: "x", windows: 1 }], folders: [{ name: "Projects", path: "~/Projects", subfolders: true, missing: false, children: ["my-app"] }] }] },
-    }));
-    expect(await new Twb(secrets, twb.fetchFn).targets()).toEqual({
-      tempTasks: true,
-      hosts: [{ id: "h1", name: "linux-box", status: "online", error: undefined, foldersError: undefined, spaces: ["x"], agent: "claude", running: 2, limit: 4, folders: [{ name: "Projects", path: "~/Projects", subfolders: true, missing: false, children: ["my-app"] }] }],
-    });
+    const targets = { tempTasks: true, agents: ["claude", "copilot"], hosts: [{ id: "h1", name: "linux-box", status: "ok", running: 2, limit: 4, spaces: [], folders: [] }] };
+    const twb = fakeTwb(() => ({ status: 200, body: targets }));
+    expect(await new Twb(secrets, twb.fetchFn).targets()).toEqual(targets);
   });
 });
 
@@ -227,17 +213,17 @@ describe("twb: botones de la barra", () => {
       { name: "a", host: "h1", temp: true, prompt: "Resume {url}", skipPermissions: true },
       { name: "b", host: "h2", folder: "~/P", sub: "app", prompt: "Mira {url}", agent: "claude", run: "queue" },
     ]);
-    expect(actionTask(temp!, "abc")).toEqual({ id: "abc", host: "h1", temp: true, prompt: "Resume {url}", skipPermissions: true, run: "now" });
-    expect(actionTask(folder!, "abc")).toEqual({ id: "abc", host: "h2", folder: "~/P", sub: "app", prompt: "Mira {url}", agent: "claude", skipPermissions: false, run: "queue" });
-    expect(TaskBody.safeParse(actionTask(temp!, "abc")).success).toBe(true);
+    expect(actionTask(temp!)).toEqual({ host: "h1", target: { temp: true }, prompt: "Resume {url}", skipPermissions: true, run: "now" });
+    expect(actionTask(folder!)).toEqual({ host: "h2", target: { folder: "~/P", sub: "app" }, prompt: "Mira {url}", agent: "claude", run: "queue" });
+    expect(TaskBody.safeParse({ id: "abc", request: actionTask(temp!) }).success).toBe(true);
   });
 
   it("añade contexto adicional al prompt si el usuario escribe algo, y deja igual el prompt si viene vacío", async () => {
     const [draft] = parseActions([{ name: "Borrador", host: "h1", temp: true, prompt: "Prepara un borrador para {url}", askContext: true }]);
-    expect(actionTask(draft!, "abc", "   ").prompt).toBe("Prepara un borrador para {url}");
-    const withCtx = actionTask(draft!, "abc", "  dile que no hace falta que me ocupe yo  ");
+    expect(actionTask(draft!, "   ").prompt).toBe("Prepara un borrador para {url}");
+    const withCtx = actionTask(draft!, "  dile que no hace falta que me ocupe yo  ");
     expect(withCtx.prompt).toBe("Prepara un borrador para {url}\n\nContexto adicional:\ndile que no hace falta que me ocupe yo");
-    expect(TaskBody.safeParse(withCtx).success).toBe(true);
+    expect(TaskBody.safeParse({ id: "abc", request: withCtx }).success).toBe(true);
 
     secrets.set(TWB_TOKEN_KEY, "twbt_x");
     const twb = fakeTwb(() => ({ status: 200, body: { task: { column: "doing", warnings: [] } } }));
@@ -247,6 +233,6 @@ describe("twb: botones de la barra", () => {
       prompt: `Prepara un borrador para ${origin.url}\n\nContexto adicional:\ndile que no hace falta que me ocupe yo`,
     });
 
-    expect(() => actionTask(draft!, "abc", "x".repeat(20_000))).toThrow(/20 000 caracteres/);
+    expect(() => actionTask(draft!, "x".repeat(20_000))).toThrow(/20 000 caracteres/);
   });
 });

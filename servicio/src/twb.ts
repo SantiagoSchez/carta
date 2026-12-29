@@ -56,36 +56,23 @@ export function mailOrigin(id: string, msg: { messageId: string | null; subject:
   return { kind: "mail", account: address.toLowerCase(), messageId: bare(msg.messageId), title: msg.subject.trim() || "(sin asunto)", url: messageUrl(id, msg.messageId) };
 }
 
-/** El nombre de un worktree, que es también el de su rama: como lo valida twb (shared/worktree.ts). */
-const WORKTREE = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
-const worktreeName = z
-  .string()
-  .max(64)
-  .refine((n) => WORKTREE.test(n) && !n.startsWith("-") && !n.split("/").some((p) => p === "." || p === ".."), "Nombre de worktree no válido");
+/** Dónde va una tarea en su máquina: una carpeta (y `sub`, una de sus subcarpetas) o una carpeta temporal nueva. */
+export type Target = { folder: string; sub?: string } | { temp: true };
 
 /**
- * Lo que pide la PWA para lanzar una tarea: el correo, dónde, con qué agente y con qué prompt ({url}, su dirección), como
- * el diálogo de la extensión de twb. Sin prompt solo vale con worktree.
+ * Lo que pide la PWA para lanzar una tarea: el correo y la petición que compone el diálogo de twb, con {url} en el prompt
+ * donde vaya la dirección del correo. Aquí solo se mira lo que se usa: lo demás lo valida twb, y pasa tal cual lo que
+ * añada una versión posterior.
  */
-export const TaskBody = z
-  .object({
-    id: z.string().min(1),
-    host: z.string().min(1),
-    /** Una carpeta de «Nuevo espacio» (y `sub`, una de sus subcarpetas), o `temp`: una carpeta temporal nueva. */
-    folder: z.string().min(1).optional(),
-    sub: z.string().min(1).optional(),
-    temp: z.boolean().optional(),
-    prompt: z.string().max(20_000),
-    agent: z.enum(["claude", "agy"]).optional(),
-    skipPermissions: z.boolean().optional(),
-    worktree: worktreeName.optional(),
-    base: z.string().min(1).max(200).optional(),
-    run: z.enum(["queue", "now"]),
-  })
-  .refine((b) => b.temp || b.folder, "Falta la carpeta")
-  // Una carpeta temporal no es un repositorio: sin worktree, el prompt es lo único que lleva.
-  .refine((b) => b.prompt.trim() || (b.worktree && !b.temp), "Falta el prompt");
+export const TaskBody = z.object({
+  id: z.string().min(1),
+  request: z.looseObject({ host: z.string().min(1), target: z.looseObject({}), prompt: z.string().max(20_000), run: z.enum(["queue", "now"]) }),
+});
 export type TaskBody = z.infer<typeof TaskBody>;
+export type TaskRequest = TaskBody["request"];
+
+/** Un agente de twb: los que hay los sabe twb. */
+const agentId = z.string().regex(/^[a-z0-9-]{1,40}$/);
 
 /**
  * Un botón de la barra del lector (Ajustes › twb): con un toque, lanza en twb una tarea sobre el correo abierto
@@ -103,7 +90,7 @@ export const TwbAction = z
     folder: z.string().min(1).optional(),
     sub: z.string().min(1).optional(),
     temp: z.boolean().optional(),
-    agent: z.enum(["claude", "agy"]).optional(),
+    agent: agentId.optional(),
     skipPermissions: z.boolean().default(false),
     /** Si está activado, al pulsar el botón se pide contexto adicional para añadirlo al prompt. */
     askContext: z.boolean().default(false),
@@ -135,46 +122,39 @@ export function parseActions(raw: unknown): TwbAction[] {
 }
 
 /** La tarea de un botón sobre un correo, con contexto adicional opcional que añade el usuario al pulsarlo. */
-export function actionTask(action: TwbAction, messageId: string, context?: string): TaskBody {
+export function actionTask(action: TwbAction, context?: string): TaskRequest {
   const extra = context?.trim();
   const prompt = extra ? `${action.prompt}\n\nContexto adicional:\n${extra}` : action.prompt;
   if (prompt.length > 20_000) throw new HttpError(400, "El prompt con el contexto pasa de 20 000 caracteres");
   return {
-    id: messageId,
     host: action.host,
-    ...(action.temp ? { temp: true } : { folder: action.folder, ...(action.sub ? { sub: action.sub } : {}) }),
+    target: action.temp ? { temp: true } : { folder: action.folder, ...(action.sub ? { sub: action.sub } : {}) },
     prompt,
     ...(action.agent ? { agent: action.agent } : {}),
-    skipPermissions: action.skipPermissions,
+    ...(action.skipPermissions ? { skipPermissions: true } : {}),
     run: action.run,
   };
 }
 
-/** Una máquina de twb y sus carpetas de «Nuevo espacio», tal como las ofrece el diálogo. */
-export interface TwbHost {
-  id: string;
-  name: string;
-  status: string;
-  error?: string;
-  /** Los nombres de sus espacios abiertos, para señalar las carpetas que ya lo están. */
-  spaces: string[];
-  folders: { name: string; path: string; subfolders: boolean; missing: boolean; children: string[] }[];
-  foldersError?: string;
-  /** El agente que arranca la máquina si la tarea no dice ninguno; falta en un twb que no lanza Antigravity. */
-  agent?: "claude" | "agy";
-  /** Sus tareas en curso y las que admite su cola; faltan en un twb que no los da. Solo avisan: no impiden lanzar. */
-  running?: number;
-  limit?: number;
+/** La dirección con la que el navegador abre twb, de lo que se escribe en Ajustes: solo su origen; "" si no se da ninguna. */
+export function parseBrowserUrl(raw: string): string {
+  const text = raw.trim();
+  if (!text) return "";
+  let url: URL | undefined;
+  try {
+    url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`);
+  } catch {
+    // cae al error de abajo
+  }
+  if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password) throw new HttpError(400, "Esa dirección no vale: tiene que ser como https://twb.example.com");
+  return url.origin;
 }
 
-/** Las ramas de origin del repositorio de una carpeta, para la rama base de un worktree nuevo. */
-export type BranchList = { repo: false } | { repo: true; branches: string[]; base?: string; fetchError?: string };
-
-/** Lo que responde twb al añadir una tarea: dónde quedó, y lo que haya que avisar. */
-export interface TaskAdded {
-  place?: number;
-  followed?: string;
-  task: { column?: string; window?: { space: string; windowName: string }; error?: string; warnings: string[] };
+/** Dónde abre el navegador el diálogo de twb: la dirección de Ajustes o, si no hay, la que usa el servidor. */
+export function browserUrl(saved: string): string {
+  if (saved) return saved;
+  const url = twbUrl();
+  return URL.canParse(url) ? new URL(url).origin : "";
 }
 
 export interface TwbStatus {
@@ -183,12 +163,6 @@ export interface TwbStatus {
   /** Lo que permite el token, si twb ha respondido. */
   access?: "read" | "write";
   error?: string;
-}
-
-/** Lo que devuelve `targets`: las máquinas y si sus tareas pueden ir a una carpeta temporal (twb 1.52 o posterior). */
-export interface TwbTargets {
-  hosts: TwbHost[];
-  tempTasks: boolean;
 }
 
 export class Twb {
@@ -259,70 +233,20 @@ export class Twb {
     this.secrets.delete(TWB_TOKEN_KEY);
   }
 
-  async targets(): Promise<TwbTargets> {
-    type Raw = {
-      hosts?: {
-        id: string;
-        name: string;
-        status: string;
-        error?: string;
-        spaces?: { name: string }[];
-        folders?: { name: string; path: string; subfolders?: boolean; missing?: boolean; children?: string[] }[];
-        foldersError?: string;
-        agent?: "claude" | "agy";
-        running?: number;
-        limit?: number;
-      }[];
-      tempTasks?: boolean;
-    };
-    const r = await this.call<Raw>("/api/ext/targets");
-    return {
-      tempTasks: r?.tempTasks === true,
-      hosts: (r?.hosts ?? []).map((h) => ({
-        id: h.id,
-        name: h.name,
-        status: h.status,
-        error: h.error,
-        spaces: (h.spaces ?? []).map((sp) => sp.name),
-        agent: h.agent,
-        running: h.running,
-        limit: h.limit,
-        folders: (h.folders ?? []).map((f) => ({ name: f.name, path: f.path, subfolders: !!f.subfolders, missing: !!f.missing, children: f.children ?? [] })),
-        foldersError: h.foldersError,
-      })),
-    };
+  /** Las máquinas, sus carpetas y su carga, tal como las da twb: las lee su diálogo. */
+  async targets(): Promise<unknown> {
+    return this.call("/api/ext/targets");
   }
 
   /** Las ramas de origin de una carpeta de una máquina (twb hace un fetch en la máquina). */
-  async branches(host: string, folder: string, sub?: string): Promise<BranchList> {
+  async branches(host: string, folder: string, sub?: string): Promise<unknown> {
     const q = new URLSearchParams({ host, folder, ...(sub ? { sub } : {}) });
-    return this.call<BranchList>(`/api/ext/branches?${q}`);
+    return this.call(`/api/ext/branches?${q}`);
   }
 
-  /** Pone en la cola de twb, o lanza ya, una tarea sobre un correo. */
-  async addTask(origin: MailOrigin, body: TaskBody): Promise<TaskAdded> {
-    const prompt = body.prompt.split(URL_PLACEHOLDER).join(origin.url).trim();
-    // Como la extensión: a una carpeta temporal no van ni worktree ni rama base, digan lo que digan los campos.
-    const worktree = body.temp ? undefined : body.worktree;
-    const r = await this.call<{ task?: { column?: string; window?: { space: string; windowName: string }; error?: string; warnings?: string[] }; place?: number; followed?: string }>("/api/ext/tasks", {
-      method: "POST",
-      body: {
-        origin,
-        host: body.host,
-        target: body.temp ? { temp: true } : body.sub ? { folder: body.folder, sub: body.sub } : { folder: body.folder },
-        prompt,
-        ...(body.agent ? { agent: body.agent } : {}),
-        ...(body.skipPermissions ? { skipPermissions: true } : {}),
-        ...(worktree ? { worktree } : {}),
-        ...(worktree && body.base ? { base: body.base } : {}),
-        run: body.run,
-      },
-    });
-    const t = r?.task ?? {};
-    return {
-      place: r?.place,
-      followed: r?.followed,
-      task: { column: t.column, window: t.window ? { space: t.window.space, windowName: t.window.windowName } : undefined, error: t.error, warnings: t.warnings ?? [] },
-    };
+  /** Pone en la cola de twb, o lanza ya, una tarea sobre un correo. Devuelve lo que diga twb. */
+  async addTask(origin: MailOrigin, request: TaskRequest): Promise<unknown> {
+    const prompt = request.prompt.split(URL_PLACEHOLDER).join(origin.url).trim();
+    return this.call("/api/ext/tasks", { method: "POST", body: { ...request, prompt, origin } });
   }
 }

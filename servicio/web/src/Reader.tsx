@@ -34,8 +34,8 @@ interface Props {
   onSendDraft: (msg: FullMessage, opts: { removeFromList: boolean; fallbackId?: string }) => void;
   /** Borradores que ya están en la bandeja de salida (esperando o saliendo). */
   pendingDrafts: ReadonlySet<string>;
-  /** Hay token de twb: se ofrece «Abrir en twb». */
-  twb: boolean;
+  /** La dirección de twb para el navegador, si hay token: se ofrece «Abrir en twb». */
+  twb: string | null;
   /** Los botones de twb de Ajustes, que lanzan su tarea sin preguntar. */
   twbActions: TwbAction[];
   say: (text: string, error?: boolean, action?: undefined, ms?: number) => void;
@@ -564,7 +564,7 @@ export function Reader({ route, go, accounts, version, change, remove, reload, o
             </>
           )}
         </div>
-        {detail && twb && (() => {
+        {detail && twb !== null && (() => {
           const targetMsg = [...detail.conversation].reverse().find((m) => !m.draft) ?? detail;
           return (
             <div className="toolbar-row twb-row">
@@ -668,18 +668,16 @@ export function Reader({ route, go, accounts, version, change, remove, reload, o
         </div>
       )}
       {emlFor && <EmlDialog key={emlFor.id} msg={emlFor} onClose={() => setEmlFor(null)} />}
-      {twbFor && (
+      {twbFor && twb !== null && (
         <TwbDialog
           key={twbFor.id}
+          url={twb}
           messageId={twbFor.id}
           account={twbFor.account}
           subject={twbFor.subject}
           onClose={() => setTwbFor(null)}
-          onDone={(text, failed) => {
-            setTwbFor(null);
-            // Los avisos de twb son largos (máquina, espacio y ventana): más tiempo a la vista.
-            say(text, failed, undefined, 9000);
-          }}
+          // Los avisos de twb son largos (máquina, espacio y ventana): más tiempo a la vista.
+          say={(text, failed) => say(text, failed, undefined, 9000)}
         />
       )}
     </section>

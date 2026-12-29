@@ -42,6 +42,7 @@ import { handlePwa, type PwaContext } from "./pwa.js";
 import { mergeFolder } from "./folders.js";
 import { APP_VERSION, type UpdateChecker } from "./updates.js";
 import { embedImages } from "./signatures.js";
+import { browserUrl, Twb } from "./twb.js";
 import { UploadError } from "./uploads.js";
 import { viewKeyValid } from "./viewkeys.js";
 import { field, HttpError, readJson, send, tokenMatches } from "./web.js";
@@ -213,21 +214,22 @@ const TYPES: Record<string, string> = {
 
 // La PWA no carga nada de fuera. Las imágenes y estilos remotos se permiten aquí solo porque el iframe del correo
 // hereda esta política: el propio iframe los bloquea con la suya hasta que se pide «Mostrar imágenes».
-const APP_CSP = [
+// `frame` es la dirección de twb, cuyo diálogo se enseña en un iframe.
+const appCsp = (frame?: string) => [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline' https:",
   "img-src 'self' data: blob: https: http:",
   "font-src 'self' data: https:",
   "connect-src 'self'",
-  "frame-src 'self'",
+  `frame-src 'self'${frame ? ` ${frame}` : ""}`,
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
   "frame-ancestors 'none'",
 ].join("; ");
 
-function serveStatic(webDir: string, path: string, res: ServerResponse) {
+function serveStatic(webDir: string, path: string, res: ServerResponse, csp: string) {
   const root = normalize(webDir);
   let file = normalize(join(root, decodeURIComponent(path)));
   if (!file.startsWith(root + sep) && file !== root) return send(res, 404, { error: "not found" });
@@ -241,7 +243,7 @@ function serveStatic(webDir: string, path: string, res: ServerResponse) {
   res.writeHead(200, {
     "Content-Type": TYPES[extname(file)] ?? "application/octet-stream",
     "Cache-Control": immutable ? "public, max-age=31536000, immutable" : "no-cache",
-    "Content-Security-Policy": APP_CSP,
+    "Content-Security-Policy": csp,
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "X-Frame-Options": "DENY",
@@ -338,7 +340,7 @@ export function createHttpServer(ctx: ServerContext, opts: HttpOptions): Server 
         if (await handlePwa(ctx, req, res, path, url)) return;
         return send(res, 200, await handleAdmin(ctx, req, path, url));
       }
-      if (req.method === "GET" || req.method === "HEAD") return serveStatic(webDir, url.pathname, res);
+      if (req.method === "GET" || req.method === "HEAD") return serveStatic(webDir, url.pathname, res, appCsp(new Twb(ctx.secrets).configured().configured ? browserUrl(ctx.prefs.twbBrowserUrl()) : undefined));
       send(res, 404, { error: "not found" });
     } catch (err) {
       if (err instanceof HttpError || err instanceof UploadError) {

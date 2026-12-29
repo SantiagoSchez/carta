@@ -1,5 +1,5 @@
 // Preferencias de la PWA que son del usuario y no se pueden reconstruir: conversaciones fijadas y pospuestas, remitentes de
-// los que se muestran siempre las imágenes, lo aprendido de cada servidor al enviar y los botones de twb. En <data>/preferencias.json (entra en la copia de seguridad).
+// los que se muestran siempre las imágenes, lo aprendido de cada servidor al enviar, los botones de twb y su dirección. En <data>/preferencias.json (entra en la copia de seguridad).
 
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -20,6 +20,7 @@ interface Data {
   junkSenders: string[];
   sentCopy: Record<string, SentCopy>;
   twbActions: TwbAction[];
+  twbBrowserUrl: string;
   pgpSignByDefault: Record<string, boolean>;
   trackByDefault: boolean;
 }
@@ -40,6 +41,7 @@ export class Prefs {
       junkSenders: raw.junkSenders ?? [],
       sentCopy: raw.sentCopy ?? {},
       twbActions: raw.twbActions ?? [],
+      twbBrowserUrl: raw.twbBrowserUrl ?? "",
       pgpSignByDefault: raw.pgpSignByDefault ?? {},
       trackByDefault: raw.trackByDefault ?? false,
     };
@@ -183,6 +185,16 @@ export class Prefs {
 
   setTwbActions(actions: TwbAction[]): void {
     this.data.twbActions = actions;
+    this.save();
+  }
+
+  /** La dirección con la que el navegador abre twb (Ajustes › twb); "" si es la misma que usa el servidor. */
+  twbBrowserUrl(): string {
+    return this.data.twbBrowserUrl;
+  }
+
+  setTwbBrowserUrl(url: string): void {
+    this.data.twbBrowserUrl = url;
     this.save();
   }
 

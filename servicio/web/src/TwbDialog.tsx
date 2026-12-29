@@ -1,26 +1,19 @@
-// «Abrir en twb»: añade al tablero de twb una tarea sobre el correo abierto, a la cola o ejecutada ya (ver src/twb.ts del
-// servidor). Pide lo mismo que el diálogo de la extensión de twb, y lo recuerda igual, en este dispositivo: la
-// carpeta y la rama base de cada cuenta (la máquina se propone cada vez, por su carga); el agente de cada carpeta; y si
-// la última iba en un worktree o saltaba permisos.
+// «Abrir en twb»: añade al tablero de twb una tarea sobre el correo abierto, a la cola o ejecutada ya, con el diálogo del
+// propio twb (TwbFrame.tsx). Lo que recuerda (la carpeta y la rama base de cada cuenta, el agente de cada carpeta y las
+// casillas) se guarda en este dispositivo.
 
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef } from "react";
 import { api } from "./api";
-import { chooseRow, folderRows, NO_CHOICE, placeOn, rememberedRow, targetKey, type AgentId, type Remembered, type TwbHost } from "./launchPlace";
-import { PlaceFields } from "./TwbPlace";
+import { TwbFrame, type FrameRequest } from "./TwbFrame";
+import { keepFor, mailWorktreeName, notices, rememberedFor, type LaunchMemory, type TaskAdded } from "./twbTask";
 
 export interface TwbStatus {
   configured: boolean;
   url: string;
+  /** La dirección con la que el navegador abre twb. */
+  browserUrl: string;
   access?: "read" | "write";
   error?: string;
-}
-
-type BranchList = { repo: false } | { repo: true; branches: string[]; base?: string; fetchError?: string };
-
-export interface TaskAdded {
-  place?: number;
-  followed?: string;
-  task: { column?: string; window?: { space: string; windowName: string }; error?: string; warnings: string[] };
 }
 
 export const TWB_PROMPT_KEY = "correo.twb.prompt";
@@ -31,317 +24,78 @@ export function twbPrompt(): string {
   return localStorage.getItem(TWB_PROMPT_KEY) || DEFAULT_PROMPT;
 }
 
-export const AGENTS: { id: AgentId; name: string }[] = [
-  { id: "claude", name: "Claude Code" },
-  { id: "agy", name: "Antigravity" },
-];
-
-// Memoria, como la de la extensión
-
-interface Memory {
-  places: Record<string, Remembered & { base?: string }>;
-  agents: Record<string, AgentId>;
-  worktree: boolean;
-  skipPermissions: boolean;
+interface Targets {
+  hosts?: { id: string; name: string }[];
 }
 
-function loadMemory(): Memory {
-  try {
-    const m = JSON.parse(localStorage.getItem(MEMORY_KEY) ?? "{}") as Partial<Memory>;
-    return { places: m.places ?? {}, agents: m.agents ?? {}, worktree: m.worktree === true, skipPermissions: m.skipPermissions === true };
-  } catch {
-    return { places: {}, agents: {}, worktree: false, skipPermissions: false };
-  }
-}
+export const twbTargets = () => api<Targets>("/api/twb/targets");
 
-const agentKey = (host: string, folder: string) => `${host}\t${folder}`;
-
-// Worktrees (shared/worktree.ts de twb)
-
-const WORKTREE_MAX = 64;
-const WORKTREE_RE = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
-
-export function worktreeNameProblem(name: string): string | null {
-  if (!name) return "Falta el nombre del worktree";
-  if (name.length > WORKTREE_MAX) return `El nombre del worktree pasa de ${WORKTREE_MAX} caracteres`;
-  if (name.startsWith("-")) return "El nombre del worktree no puede empezar por «-»";
-  if (!WORKTREE_RE.test(name) || name.split("/").some((s) => s === "." || s === "..")) return "El nombre del worktree solo admite letras, números, «.», «_», «-» y «/»";
-  return null;
-}
-
-function slugify(text: string): string {
-  return text
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-}
-
-/** El worktree de un correo, como el de una tarjeta sin número: «feature/» y su asunto, dentro del límite. */
-export function mailWorktreeName(subject: string): string {
-  const prefix = "feature/";
-  const room = WORKTREE_MAX - prefix.length;
-  let slug = slugify(subject.replace(/^((re|fw|fwd|rv|reenviado)\s*:\s*)+/i, ""));
-  if (slug.length > room) {
-    slug = slug.slice(0, room);
-    const cut = slug.lastIndexOf("-");
-    if (cut > room / 2) slug = slug.slice(0, cut);
-    slug = slug.replace(/-+$/, "");
-  }
-  return prefix + (slug || "tarea");
-}
-
-/** Lo que se dice al añadirla (addedNotices de shared/board.ts de twb). */
-export function notices(r: TaskAdded, hostName: string): { text: string; error: boolean } {
-  const out: string[] = [];
-  let error = false;
-  const t = r.task;
-  if (r.place !== undefined) out.push(`En la cola de ${hostName}: puesto ${r.place} del Inbox`);
-  else if (t.column === "doing" && t.window) out.push(`Lanzada en ${hostName} › ${t.window.space} · ventana «${t.window.windowName}»${r.followed ? ` · ${r.followed}` : ""}`);
-  else if (t.error) {
-    out.push(`No se ha podido lanzar: ${t.error.replace(/\.$/, "")}. Sigue en el Inbox.`);
-    error = true;
-  }
-  out.push(...t.warnings);
-  return { text: out.join(" · ") || "Añadida a twb", error };
+/** Las ramas de origin de la carpeta que pide el diálogo. */
+function branches(m: FrameRequest): Promise<unknown> {
+  const { folder, sub } = m.target as { folder: string; sub?: string };
+  return api(`/api/twb/branches?${new URLSearchParams({ host: String(m.host), folder, ...(sub ? { sub } : {}) })}`);
 }
 
 interface Props {
+  url: string;
   messageId: string;
   account: string;
   subject: string;
   onClose: () => void;
-  onDone: (text: string, error: boolean) => void;
+  /** Lo que ha dicho twb; puede llegar con el diálogo ya cerrado. */
+  say: (text: string, error: boolean) => void;
 }
 
-export function TwbDialog({ messageId, account, subject, onClose, onDone }: Props) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const memory = useMemo(loadMemory, []);
-  const place = `mail:${account}`;
-  const [hosts, setHosts] = useState<TwbHost[] | null>(null);
-  /** twb admite tareas en una carpeta temporal (1.52 o posterior). */
-  const [tempTasks, setTempTasks] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [choice, setChoice] = useState(NO_CHOICE);
-  /** El agente elegido a mano: con él puesto, cambiar de máquina o de carpeta lo respeta. */
-  const [picked, setPicked] = useState<AgentId | null>(null);
-  const [prompt, setPrompt] = useState(twbPrompt);
-  const [inWorktree, setInWorktree] = useState(memory.worktree);
-  const [wtName, setWtName] = useState(() => mailWorktreeName(subject));
-  const [skip, setSkip] = useState(memory.skipPermissions);
-  const [branches, setBranches] = useState<{ key: string; state: "loading" | "ready"; list?: string[]; base?: string; value: string; note: string; again: boolean } | null>(null);
-  const [reread, setReread] = useState(0);
-  const [busy, setBusy] = useState<"queue" | "now" | null>(null);
-
-  const rows = useMemo(() => folderRows(hosts ?? [], tempTasks), [hosts, tempTasks]);
-  const row = rows.find((r) => r.key === choice.row);
-  const at = placeOn(row, choice.host);
-  const host = at?.host ?? "";
-  const target = at?.target;
-  const temp = !!target && "temp" in target;
-  /** En un worktree nuevo: la casilla, salvo en una carpeta temporal, que no es un repositorio. */
-  const wt = inWorktree && !temp;
-  const agentOffer = hosts?.some((h) => h.agent) ? AGENTS : AGENTS.slice(0, 1);
-  /** El agente que se propone: el de la última tarea en esa máquina y carpeta, o el de la máquina; sin carpeta aún, el de
-   * la primera conectada. */
-  const machine = at ? hosts?.find((h) => h.id === at.host) : hosts?.find((h) => h.status === "ok" && h.agent);
-  const wanted = (target && memory.agents[agentKey(host, targetKey(target))]) ?? machine?.agent;
-  const agent = picked ?? agentOffer.find((a) => a.id === wanted)?.id ?? "claude";
-
+export function TwbDialog({ url, messageId, account, subject, onClose, say }: Props) {
+  const targets = useRef<Targets>({});
+  const gone = useRef(false);
   useEffect(() => {
-    ref.current?.showModal();
-    api<{ hosts: TwbHost[]; tempTasks?: boolean }>("/api/twb/targets")
-      .then((r) => {
-        setHosts(r.hosts);
-        setTempTasks(r.tempTasks === true);
-        const saved = memory.places[place];
-        if (saved) setChoice(chooseRow(rememberedRow(folderRows(r.hosts, r.tempTasks === true), saved), NO_CHOICE, r.hosts));
-      })
-      .catch((e: Error) => setError(e.message));
-    // Solo al abrir.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    gone.current = false;
+    return () => {
+      gone.current = true;
+    };
   }, []);
 
-  // La rama base sigue a la carpeta: se vuelve a leer de la máquina cuando cambia (o con «Volver a leer»).
-  const branchKey = wt && target && !("temp" in target) ? `${host}\n${JSON.stringify(target)}\n${reread}` : "";
-  useEffect(() => {
-    if (!branchKey || !target || "temp" in target) {
-      setBranches(null);
-      return;
-    }
-    let cancelled = false;
-    setBranches({ key: branchKey, state: "loading", value: "", note: "", again: false });
-    const without = (note: string) =>
-      !cancelled && setBranches({ key: branchKey, state: "ready", list: [], value: "", note: `${note} Puedes añadirla igualmente, sin rama base.`, again: true });
-    const q = new URLSearchParams({ host, folder: target.folder, ...(target.sub ? { sub: target.sub } : {}) });
-    api<BranchList>(`/api/twb/branches?${q}`).then(
-      (list) => {
-        if (cancelled) return;
-        if (!list.repo) return setBranches({ key: branchKey, state: "loading", value: "", note: "La carpeta no es un repositorio git: la tarea no puede ir en un worktree.", again: false });
-        if (!list.branches.length) return without(list.fetchError ? `No hay ramas de origin: ${list.fetchError.replace(/\.$/, "")}.` : "origin no tiene ramas de las que partir.");
-        const remembered = memory.places[place]?.base;
-        const value = remembered && list.branches.includes(remembered) ? remembered : (list.base ?? list.branches[0]!);
-        setBranches({ key: branchKey, state: "ready", list: list.branches, base: list.base, value, note: list.fetchError ? `No se han podido actualizar las ramas: ${list.fetchError}` : "", again: false });
-      },
-      (e: Error) => without(`No se han podido leer las ramas: ${e.message.replace(/\.$/, "")}.`),
-    );
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [branchKey]);
-
-  const wtProblem = wt ? worktreeNameProblem(wtName.trim()) : null;
-  const baseReady = !wt || branches?.state === "ready";
-  const blocked = !!busy || !target || (!prompt.trim() && !wt) || !!wtProblem || !baseReady;
-
-  const add = async (run: "queue" | "now") => {
-    if (blocked || !at || !target) return;
-    setBusy(run);
-    setError(null);
-    const worktree = wt ? wtName.trim() : undefined;
-    const base = worktree && branches?.value ? branches.value : undefined;
+  const add = async (m: FrameRequest) => {
+    const request = m.request as { host: string };
     try {
-      // El destino va tal cual: { folder, sub? } o { temp: true }, los campos que espera el servidor.
-      const r = await api<TaskAdded>("/api/twb/tasks", {
-        method: "POST",
-        body: { id: messageId, host, ...target, prompt: prompt.trim(), agent, skipPermissions: skip, worktree, base, run },
-      });
-      // Como la extensión: la rama base se recuerda aunque la siguiente tarea no vaya en un worktree.
-      const keepBase = base ?? memory.places[place]?.base;
-      const folder = targetKey(target);
-      const next: Memory = {
-        // La máquina solo sirve para reconocer la carpeta: la próxima vez se propone la menos cargada.
-        places: { ...memory.places, [place]: { host, folder, name: at.name, ...(keepBase ? { base: keepBase } : {}) } },
-        agents: { ...memory.agents, [agentKey(host, folder)]: agent },
-        // Como la extensión: lo que valía la casilla para esta tarea (una temporal, sin worktree).
-        worktree: wt,
-        skipPermissions: skip,
-      };
-      localStorage.setItem(MEMORY_KEY, JSON.stringify(next));
-      const n = notices(r, at.hostName);
-      onDone(n.text, n.error);
+      const r = await api<TaskAdded>("/api/twb/tasks", { method: "POST", body: { id: messageId, request } });
+      localStorage.setItem(MEMORY_KEY, keepFor(localStorage.getItem(MEMORY_KEY), account, m.remember as LaunchMemory));
+      if (gone.current) {
+        const n = notices(r, targets.current.hosts?.find((h) => h.id === request.host)?.name ?? request.host);
+        say(n.text, n.error);
+      }
+      return r;
     } catch (e) {
-      setError((e as Error).message);
-      setBusy(null);
+      if (gone.current) say(`No se ha añadido a twb: ${(e as Error).message}`, true);
+      throw e;
     }
   };
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    void add("now");
+  const answer = async (m: FrameRequest): Promise<unknown> => {
+    if (m.what === "context") {
+      targets.current = await twbTargets();
+      return { targets: targets.current, item: { prompt: twbPrompt(), worktree: mailWorktreeName(subject) }, remembered: rememberedFor(localStorage.getItem(MEMORY_KEY), account) };
+    }
+    if (m.what === "branches") return branches(m);
+    if (m.what === "add") return add(m);
+    throw new Error("Carta no conoce lo que pide twb: actualízala");
   };
 
   return (
-    <dialog
-      ref={ref}
-      className="twb-dialog"
-      onClose={onClose}
-      aria-labelledby="twb-title"
-      onKeyDown={(e) => {
-        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-          e.preventDefault();
-          void add("now");
-        }
+    <TwbFrame
+      url={url}
+      init={{
+        title: "Añadir una tarea a twb",
+        subtitle: subject || "(sin asunto)",
+        promptHelp: "{url} se cambia por el enlace al correo, con el que el agente lo lee por el MCP del correo.",
       }}
-    >
-      <form className="stack small" onSubmit={submit}>
-        <div className="twb-head">
-          <h2 id="twb-title">Añadir una tarea a twb</h2>
-          <p className="muted twb-subject">{subject || "(sin asunto)"}</p>
-        </div>
-        {!hosts && !error && <p className="muted">Cargando máquinas…</p>}
-        {hosts && (
-          <>
-            <PlaceFields hosts={hosts} rows={rows} choice={choice} onChange={setChoice} folderId="twb-folder" hostId="twb-host" autoFocus={!choice.row} />
-            <div className="field">
-              <label htmlFor="twb-agent">Agente</label>
-              <select
-                id="twb-agent"
-                value={agent}
-                onChange={(e) => setPicked(e.target.value as AgentId)}
-              >
-                {agentOffer.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
-              {agentOffer.length === 1 && <small className="muted">Actualiza el hub para lanzar Antigravity</small>}
-            </div>
-            <div className="field">
-              <label htmlFor="twb-prompt">Prompt</label>
-              <textarea id="twb-prompt" rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
-              <small className="muted">{"{url}"} se cambia por el enlace al correo, con el que el agente lo lee por el MCP del correo.</small>
-            </div>
-            {!temp && (
-              <label className="twb-check">
-                <input type="checkbox" checked={inWorktree} onChange={(e) => setInWorktree(e.target.checked)} />
-                <span>En un worktree nuevo</span>
-              </label>
-            )}
-            {wt && (
-              <>
-                <div className="field">
-                  <label htmlFor="twb-wt">Worktree (y rama)</label>
-                  <input id="twb-wt" value={wtName} onChange={(e) => setWtName(e.target.value)} autoComplete="off" spellCheck={false} />
-                  {wtProblem && <small className="form-error">{wtProblem}</small>}
-                </div>
-                <div className="field">
-                  <label htmlFor="twb-base">Rama base (de origin)</label>
-                  <div className="row">
-                    <select
-                      id="twb-base"
-                      value={branches?.value ?? ""}
-                      disabled={!branches?.list?.length}
-                      onChange={(e) => branches && setBranches({ ...branches, value: e.target.value })}
-                    >
-                      {!branches && <option value="">Elige primero la carpeta</option>}
-                      {branches?.state === "loading" && <option value="">{branches.note ? "No es un repositorio git" : "Cargando ramas…"}</option>}
-                      {branches?.state === "ready" && !branches.list?.length && <option value="">Sin rama base</option>}
-                      {branches?.list?.map((b) => (
-                        <option key={b} value={b}>
-                          {b === branches.base ? `${b} · base del proyecto` : b}
-                        </option>
-                      ))}
-                    </select>
-                    {branches?.again && (
-                      <button type="button" className="ghost" onClick={() => setReread((n) => n + 1)}>
-                        Volver a leer
-                      </button>
-                    )}
-                  </div>
-                  {branches?.note && <small className="muted">{branches.note}</small>}
-                </div>
-              </>
-            )}
-            <label className="twb-check">
-              <input type="checkbox" checked={skip} onChange={(e) => setSkip(e.target.checked)} />
-              <span>
-                Saltar permisos <code>--dangerously-skip-permissions</code>
-              </span>
-            </label>
-          </>
-        )}
-        {error && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
-        <div className="row twb-actions">
-          <button type="button" className="ghost" onClick={() => ref.current?.close()}>
-            Cancelar
-          </button>
-          <span className="spacer" />
-          <button type="button" className="secondary" disabled={blocked} onClick={() => void add("queue")}>
-            {busy === "queue" ? "Añadiendo…" : "A la cola"}
-          </button>
-          <button type="submit" className="primary" disabled={blocked} title="Ctrl+Enter">
-            {busy === "now" ? "Lanzando…" : "Ejecutar ya"}
-          </button>
-        </div>
-      </form>
-    </dialog>
+      answer={answer}
+      onClose={onClose}
+      onDone={(list) => {
+        onClose();
+        say(list.map((n) => n.text).join(" · ") || "Añadida a twb", list.some((n) => n.kind === "error"));
+      }}
+    />
   );
 }

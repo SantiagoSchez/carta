@@ -68,16 +68,16 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
   const accounts = data?.accounts ?? [];
   // «Abrir en twb» sale si hay token de twb; se mira al entrar y al volver de Ajustes.
   // Con él, también los botones de twb de Ajustes.
-  const [twb, setTwb] = useState(false);
+  const [twb, setTwb] = useState<string | null>(null);
   const [twbActions, setTwbActions] = useState<TwbAction[]>([]);
   useEffect(() => {
     if (route.page !== "mail") return;
-    api<{ configured: boolean }>("/api/twb?check=0")
+    api<{ configured: boolean; browserUrl: string }>("/api/twb?check=0")
       .then(async (r) => {
-        setTwb(r.configured);
+        setTwb(r.configured ? r.browserUrl : null);
         setTwbActions(r.configured ? (await api<{ actions: TwbAction[] }>("/api/twb/actions")).actions : []);
       })
-      .catch(() => setTwb(false));
+      .catch(() => setTwb(null));
   }, [route.page]);
   const list = useMessageList(route, version, filters);
   const heading = title(route, accounts);

@@ -2,23 +2,16 @@
 // contexto adicional), siempre en la misma máquina y carpeta (o una temporal), con el mismo agente, prompt y permisos.
 // Se guardan en el servidor, así que valen en todos los dispositivos (ver src/twb.ts).
 
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "./api";
 import { Icon } from "./Icon";
-import { chooseRow, folderRows, NO_CHOICE, placeOn, savedChoice, TEMP_KEY, type AgentId, type SavedPlace, type TwbHost } from "./launchPlace";
-import { AGENTS, notices, type TaskAdded } from "./TwbDialog";
-import { PlaceFields } from "./TwbPlace";
+import { twbTargets } from "./TwbDialog";
+import { TwbFrame } from "./TwbFrame";
+import { actionPlace, agentName, notices, rememberedAction, type ActionPlace, type Destination, type TaskAdded } from "./twbTask";
 
-export interface TwbAction {
+export interface TwbAction extends ActionPlace {
   id?: string;
   name: string;
-  host: string;
-  hostName?: string;
-  place?: string;
-  folder?: string;
-  sub?: string;
-  temp?: boolean;
-  agent?: AgentId;
   skipPermissions: boolean;
   askContext?: boolean;
   prompt: string;
@@ -27,12 +20,15 @@ export interface TwbAction {
 
 const DEFAULT_ACTION_PROMPT = "Resúmeme el correo {url}";
 
-/** Dónde se lanza, para la lista de Ajustes: «linux-box › Carpeta temporal · Claude Code · se ejecuta ya». */
+/** «linux-box › Carpeta temporal · Claude Code». */
+function where(a: ActionPlace): string {
+  return `${a.hostName ?? a.host} › ${a.temp ? "Carpeta temporal" : (a.place ?? a.sub ?? a.folder)} · ${a.agent ? agentName(a.agent) : "el agente de la máquina"}`;
+}
+
+/** Dónde y cómo se lanza, para la lista de Ajustes: «linux-box › Carpeta temporal · Claude Code · se ejecuta ya». */
 function summary(a: TwbAction): string {
-  const agent = a.agent ? AGENTS.find((x) => x.id === a.agent)?.name : "el agente de la máquina";
   return [
-    `${a.hostName ?? a.host} › ${a.temp ? "Carpeta temporal" : (a.place ?? a.sub ?? a.folder)}`,
-    agent,
+    where(a),
     a.run === "now" ? "se ejecuta ya" : "a la cola",
     a.askContext ? "pide contexto" : "",
     a.skipPermissions ? "saltando permisos" : "",
@@ -202,7 +198,8 @@ function ActionContextDialog({
 
 // En Ajustes
 
-export function ActionsSettings() {
+/** `url`: la dirección de twb para el navegador, de donde sale el diálogo con el que se elige el destino. */
+export function ActionsSettings({ url }: { url: string }) {
   const [actions, setActions] = useState<TwbAction[] | null>(null);
   const [editing, setEditing] = useState<number | "new" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -241,7 +238,7 @@ export function ActionsSettings() {
           {actions.map((a, i) =>
             editing === i ? (
               <li key={a.id}>
-                <ActionForm initial={a} onCancel={() => setEditing(null)} onSave={(changed) => save(actions.map((x, j) => (j === i ? changed : x)))} />
+                <ActionForm url={url} initial={a} onCancel={() => setEditing(null)} onSave={(changed) => save(actions.map((x, j) => (j === i ? changed : x)))} />
               </li>
             ) : (
               <li key={a.id} className="twb-action-item">
@@ -274,7 +271,7 @@ export function ActionsSettings() {
         </ul>
       )}
       {editing === "new" && actions ? (
-        <ActionForm onCancel={() => setEditing(null)} onSave={(a) => save([...actions, a])} />
+        <ActionForm url={url} onCancel={() => setEditing(null)} onSave={(a) => save([...actions, a])} />
       ) : (
         editing === null &&
         actions && (
@@ -287,21 +284,10 @@ export function ActionsSettings() {
   );
 }
 
-/** El destino de un botón ya guardado, que el formulario conserva mientras no se cambie. */
-function savedPlace(a: TwbAction): SavedPlace {
-  return { host: a.host, hostName: a.hostName, name: a.place, target: a.temp ? { temp: true } : { folder: a.folder ?? "", ...(a.sub ? { sub: a.sub } : {}) } };
-}
-
-function ActionForm({ initial, onSave, onCancel }: { initial?: TwbAction; onSave: (a: TwbAction) => Promise<void>; onCancel: () => void }) {
-  const [hosts, setHosts] = useState<TwbHost[] | null>(null);
-  const [tempTasks, setTempTasks] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
+function ActionForm({ url, initial, onSave, onCancel }: { url: string; initial?: TwbAction; onSave: (a: TwbAction) => Promise<void>; onCancel: () => void }) {
   const [name, setName] = useState(initial?.name ?? "Resúmemelo");
-  const saved = useMemo(() => initial && savedPlace(initial), [initial]);
-  const rows = useMemo(() => folderRows(hosts ?? [], tempTasks, saved), [hosts, tempTasks, saved]);
-  // Sin las máquinas (aún, o porque twb no responde) vale lo guardado: el botón se puede editar igual.
-  const [choice, setChoice] = useState(() => (saved ? savedChoice(rows, saved) : NO_CHOICE));
-  const [agent, setAgent] = useState<AgentId | "">(initial?.agent ?? "");
+  const [to, setTo] = useState<ActionPlace | undefined>(initial);
+  const [choosing, setChoosing] = useState(false);
   const [prompt, setPrompt] = useState(initial?.prompt ?? DEFAULT_ACTION_PROMPT);
   const [askContext, setAskContext] = useState(initial?.askContext ?? false);
   const [skip, setSkip] = useState(initial?.skipPermissions ?? false);
@@ -310,33 +296,21 @@ function ActionForm({ initial, onSave, onCancel }: { initial?: TwbAction; onSave
   const [error, setError] = useState<string | null>(null);
   const fid = (k: string) => `act-${initial?.id ?? "new"}-${k}`;
 
-  useEffect(() => {
-    api<{ hosts: TwbHost[]; tempTasks?: boolean }>("/api/twb/targets")
-      .then((r) => {
-        setHosts(r.hosts);
-        setTempTasks(r.tempTasks === true);
-        const list = folderRows(r.hosts, r.tempTasks === true, saved);
-        // Uno nuevo empieza en la carpeta temporal, si twb la admite.
-        setChoice(saved ? savedChoice(list, saved) : chooseRow(list.find((x) => x.key === TEMP_KEY), NO_CHOICE, r.hosts));
-      })
-      .catch((e: Error) => setLoadError(e.message));
-  }, [saved]);
-
-  const at = placeOn(rows.find((r) => r.key === choice.row), choice.host);
-
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!at) return;
+    if (!to) return;
     setBusy(true);
     setError(null);
     onSave({
       ...(initial?.id ? { id: initial.id } : {}),
       name: name.trim(),
-      host: at.host,
-      hostName: at.hostName,
-      place: "temp" in at.target ? undefined : at.name,
-      ...at.target,
-      ...(agent ? { agent } : {}),
+      host: to.host,
+      hostName: to.hostName,
+      place: to.place,
+      folder: to.folder,
+      sub: to.sub,
+      temp: to.temp,
+      agent: to.agent,
       skipPermissions: skip,
       askContext,
       prompt: prompt.trim(),
@@ -353,20 +327,30 @@ function ActionForm({ initial, onSave, onCancel }: { initial?: TwbAction; onSave
         <label htmlFor={fid("name")}>Nombre del botón</label>
         <input id={fid("name")} value={name} maxLength={40} onChange={(e) => setName(e.target.value)} />
       </div>
-      {loadError && <p className="form-error">No se han podido pedir las máquinas a twb: {loadError}</p>}
-      {!hosts && !loadError && <p className="muted">Cargando máquinas…</p>}
-      {hosts && <PlaceFields hosts={hosts} rows={rows} choice={choice} onChange={setChoice} folderId={fid("folder")} hostId={fid("host")} />}
       <div className="field">
-        <label htmlFor={fid("agent")}>Agente</label>
-        <select id={fid("agent")} value={agent} onChange={(e) => setAgent(e.target.value as AgentId | "")}>
-          <option value="">El de la máquina</option>
-          {AGENTS.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.name}
-            </option>
-          ))}
-        </select>
+        <span className="label">Dónde se lanza</span>
+        <div className="row wrap">
+          {to && <span className="twb-path">{where(to)}</span>}
+          <button type="button" className="secondary" onClick={() => setChoosing(true)}>
+            {to ? "Cambiar" : "Elegir carpeta, máquina y agente"}
+          </button>
+        </div>
       </div>
+      {choosing && (
+        <TwbFrame
+          url={url}
+          init={{ title: "Dónde se lanza", subtitle: name.trim() || undefined, mode: "destination" }}
+          answer={async (m) => {
+            if (m.what !== "context") throw new Error("Carta no conoce lo que pide twb: actualízala");
+            return { targets: await twbTargets(), remembered: to && rememberedAction(to) };
+          }}
+          onClose={() => setChoosing(false)}
+          onDone={(_, saved) => {
+            setChoosing(false);
+            if (saved) setTo(actionPlace(saved as Destination));
+          }}
+        />
+      )}
       <div className="field">
         <label htmlFor={fid("prompt")}>Prompt</label>
         <textarea id={fid("prompt")} rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
@@ -402,7 +386,7 @@ function ActionForm({ initial, onSave, onCancel }: { initial?: TwbAction; onSave
         </p>
       )}
       <div className="row">
-        <button type="submit" className="primary" disabled={busy || !name.trim() || !at || !prompt.trim()}>
+        <button type="submit" className="primary" disabled={busy || !name.trim() || !to || !prompt.trim()}>
           {initial ? "Guardar" : "Añadir"}
         </button>
         <button type="button" className="ghost" onClick={onCancel}>
