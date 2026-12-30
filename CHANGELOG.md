@@ -4,6 +4,10 @@ De la versión más reciente a la más antigua. Las versiones siguen [SemVer](ht
 
 ## Sin publicar
 
+### Cambiado
+
+- Las ayudas de «Abrir en twb» llaman al MCP por su nombre, «el MCP de Carta», en lugar de «el MCP del correo».
+
 ## 1.3.0 - 2026-12-30
 
 ### Añadido

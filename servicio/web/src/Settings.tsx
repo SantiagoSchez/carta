@@ -920,7 +920,7 @@ function TwbTab() {
       {status?.configured && <ActionsSettings url={status.browserUrl} />}
       <div className="stack small">
         <h2>Prompt por defecto</h2>
-        <p className="muted">Con el que se abre el diálogo de «Abrir en twb». {"{url}"} se cambia por el enlace al correo, con el que el agente lo lee por el MCP del correo. Se guarda en este dispositivo.</p>
+        <p className="muted">Con el que se abre el diálogo de «Abrir en twb». {"{url}"} se cambia por el enlace al correo, con el que el agente lo lee por el MCP de Carta. Se guarda en este dispositivo.</p>
         <textarea
           rows={3}
           value={prompt}

@@ -354,7 +354,7 @@ function ActionForm({ url, initial, onSave, onCancel }: { url: string; initial?:
       <div className="field">
         <label htmlFor={fid("prompt")}>Prompt</label>
         <textarea id={fid("prompt")} rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
-        <small className="muted">{"{url}"} se cambia por el enlace al correo, con el que el agente lo lee por el MCP del correo.</small>
+        <small className="muted">{"{url}"} se cambia por el enlace al correo, con el que el agente lo lee por el MCP de Carta.</small>
       </div>
       <fieldset className="twb-run">
         <legend className="label">Al pulsarlo</legend>

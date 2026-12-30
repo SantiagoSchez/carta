@@ -88,7 +88,7 @@ export function TwbDialog({ url, messageId, account, subject, onClose, say }: Pr
       init={{
         title: "Añadir una tarea a twb",
         subtitle: subject || "(sin asunto)",
-        promptHelp: "{url} se cambia por el enlace al correo, con el que el agente lo lee por el MCP del correo.",
+        promptHelp: "{url} se cambia por el enlace al correo, con el que el agente lo lee por el MCP de Carta.",
       }}
       answer={answer}
       onClose={onClose}
