@@ -2,11 +2,13 @@ import "@fontsource-variable/atkinson-hyperlegible-next";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { watchModals } from "./modals";
 import { applyTheme, loadTheme } from "./theme";
 import "./styles.css";
 
 // Antes de pintar nada, para que no parpadee con el tema equivocado.
 applyTheme(loadTheme());
+watchModals();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

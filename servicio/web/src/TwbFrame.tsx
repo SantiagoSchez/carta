@@ -2,6 +2,7 @@
 // colores, y Carta, lo que el diálogo le pide con postMessage. El contrato, en docs/launch-dialog.md de twb.
 
 import { useEffect, useRef, useState } from "react";
+import { openModal } from "./modals";
 
 /** Lo que pide el diálogo: `context`, `branches` o `add`, con sus campos. */
 export interface FrameRequest {
@@ -56,6 +57,7 @@ export function TwbFrame(props: Props) {
   useEffect(() => {
     const el = dialog.current;
     if (el && !el.open) el.showModal();
+    return openModal(() => live.current.onClose());
   }, []);
 
   useEffect(() => {
@@ -67,17 +69,16 @@ export function TwbFrame(props: Props) {
       PATIENCE,
     );
 
-    // En el móvil, «atrás» con una lista abierta cierra la lista, no el correo: mientras lo está hay una entrada más.
+    // En el móvil, «atrás» con una lista abierta cierra la lista, no el diálogo: cuenta como otro modal encima.
+    let listClosed = () => {};
     const onList = (open: boolean) => {
       if (open === listOpen.current) return;
       listOpen.current = open;
-      if (open) history.pushState({ ...(history.state as object | null), twbList: true }, "");
-      else if ((history.state as { twbList?: boolean } | null)?.twbList) history.back();
-    };
-    const onPop = () => {
-      if (!listOpen.current) return;
-      listOpen.current = false;
-      post({ type: "closeList" });
+      if (!open) return listClosed();
+      listClosed = openModal(() => {
+        listOpen.current = false;
+        post({ type: "closeList" });
+      });
     };
 
     const reply = async (m: FrameRequest & { id: number }) => {
@@ -121,7 +122,6 @@ export function TwbFrame(props: Props) {
     fit();
 
     addEventListener("message", onMessage);
-    addEventListener("popstate", onPop);
     document.addEventListener("securitypolicyviolation", onBlocked);
     view?.addEventListener("resize", fit);
     view?.addEventListener("scroll", fit);
@@ -132,7 +132,6 @@ export function TwbFrame(props: Props) {
       onList(false);
       colours.disconnect();
       removeEventListener("message", onMessage);
-      removeEventListener("popstate", onPop);
       document.removeEventListener("securitypolicyviolation", onBlocked);
       view?.removeEventListener("resize", fit);
       view?.removeEventListener("scroll", fit);

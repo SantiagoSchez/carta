@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { emlUrl, fetchFile, saveBlob, type FullMessage } from "./api";
 import { bytes } from "./format";
 import { Icon } from "./Icon";
+import { useDialog } from "./modals";
 
 const PREVIEW_LIMIT = 512 * 1024;
 
@@ -32,8 +33,8 @@ export function EmlDialog({ msg, onClose }: Props) {
   const [copied, setCopied] = useState(false);
   const copyTimer = useRef<number | undefined>(undefined);
 
+  useDialog(ref);
   useEffect(() => {
-    ref.current?.showModal();
     const ac = new AbortController();
     const fallback = `${(msg.subject || "correo").replace(/[<>:"/\\|?*\x00-\x1f]+/g, " ").trim() || "correo"}.eml`;
     fetchFile(emlUrl(msg.id), fallback, ac.signal)

@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "./api";
 import { Icon } from "./Icon";
+import { useDialog } from "./modals";
 import { twbTargets } from "./TwbDialog";
 import { TwbFrame } from "./TwbFrame";
 import { actionPlace, agentName, notices, rememberedAction, type ActionPlace, type Destination, type TaskAdded } from "./twbTask";
@@ -119,9 +120,7 @@ function ActionContextDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    ref.current?.showModal();
-  }, []);
+  useDialog(ref);
 
   const launch = async () => {
     if (busy || !action.id) return;

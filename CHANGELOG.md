@@ -7,6 +7,7 @@ De la versión más reciente a la más antigua. Las versiones siguen [SemVer](ht
 ### Cambiado
 
 - Las ayudas de «Abrir en twb» llaman al MCP por su nombre, «el MCP de Carta», en lugar de «el MCP del correo».
+- Con un diálogo abierto, como el de los botones de twb, mover o posponer, «atrás» en el móvil lo cierra y te deja donde estabas, en lugar de cerrar también el correo. En el de twb, si hay una lista desplegada, cierra primero la lista.
 
 ## 1.3.0 - 2026-12-30
 

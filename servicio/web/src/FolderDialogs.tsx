@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type MailboxAccount } from "./api";
 import { Icon } from "./Icon";
+import { useDialog } from "./modals";
 import { accountLabel, destinations } from "./names";
 
 const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -26,9 +27,7 @@ export function MoveDialog({ account, current, onClose, onPick, onCreated }: Mov
   const [active, setActive] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    ref.current?.showModal();
-  }, []);
+  useDialog(ref);
 
   const words = fold(query).split(/\s+/).filter(Boolean);
   const all = destinations(account);
@@ -127,9 +126,7 @@ export function DeleteFolderDialog({ account, path, onClose, onDeleted }: { acco
   const [toInbox, setToInbox] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    ref.current?.showModal();
-  }, []);
+  useDialog(ref);
 
   return (
     <dialog ref={ref} className="twb-dialog" onClose={onClose} aria-labelledby="delete-folder-title" onClick={(e) => e.target === ref.current && ref.current.close()}>
@@ -184,9 +181,7 @@ export function NewFolderDialog({ account, onClose, onCreated }: { account: Mail
   const [parent, setParent] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    ref.current?.showModal();
-  }, []);
+  useDialog(ref);
   const parents = destinations(account).filter((d) => d.path !== "INBOX");
 
   return (

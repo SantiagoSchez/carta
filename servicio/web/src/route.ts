@@ -7,6 +7,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { View } from "./api";
+import { isTravelling, modalEntries, travel } from "./modals";
 
 export interface Route {
   page: "mail" | "settings" | "scheduled" | "tracking";
@@ -53,6 +54,8 @@ interface Entry {
   /** Su sitio respecto a la lista; sin él, el historial normal (pantallas anchas, o se entró por un enlace directo). */
   d?: number;
   over?: boolean;
+  /** Los modales abiertos encima (modals.ts). */
+  modal?: number;
 }
 
 const entry = (): Entry => (history.state as Entry | null) ?? {};
@@ -68,11 +71,18 @@ export function useRoute(): { route: Route; go: (r: Route, replace?: boolean) =>
   const current = useRef(route);
   /** Se está volviendo atrás hasta la lista, para enseñar en ella esta ruta. */
   const returning = useRef<Route | null>(null);
+  /** Lo que espera a que el historial deje de moverse o a quitar de encima las entradas de los modales (modals.ts). */
+  const waiting = useRef<(() => void)[]>([]);
 
   const show = useCallback((r: Route, open = menuOpen(entry())) => {
     current.current = r;
     setRoute(r);
     setMenuState(open);
+  }, []);
+
+  const wait = useCallback((run: () => void) => {
+    waiting.current.push(run);
+    if (!isTravelling()) travel(-modalEntries());
   }, []);
 
   useEffect(() => {
@@ -87,8 +97,11 @@ export function useRoute(): { route: Route; go: (r: Route, replace?: boolean) =>
       if (back) {
         returning.current = null;
         swap({ d: 0 }, href(back));
-        return show(parse());
+        show(parse());
       }
+      const runs = waiting.current.splice(0);
+      if (runs.length) return runs.forEach((run) => run());
+      if (back) return;
       // Bajo la lista sigue la misma lista, aunque esa entrada se pusiera estando en otra carpeta.
       if (e.d !== undefined && e.d < 0 && isList(current.current)) swap(e, href(current.current));
       show(parse());
@@ -100,26 +113,31 @@ export function useRoute(): { route: Route; go: (r: Route, replace?: boolean) =>
   const setMenu = useCallback((open: boolean) => {
     const e = entry();
     const url = location.pathname + location.search;
+    if (isTravelling() || e.modal) {
+      setMenuState(open);
+      return wait(() => setMenu(open));
+    }
     if (open === menuOpen(e)) return;
     setMenuState(open);
     if (open) {
-      if (e.d === 0) history.back();
+      if (e.d === 0) travel(-1);
       else push({ over: true, d: e.d === undefined ? undefined : e.d + 1 }, url);
-    } else if (e.over) history.back();
+    } else if (e.over) travel(-1);
     else push({ d: 0 }, url);
-  }, []);
+  }, [wait]);
 
   const go = useCallback(
     (r: Route, replace = false) => {
       const url = href(r);
       const here = location.pathname + location.search;
       const e = entry();
-      if (returning.current) {
-        if (isList(r)) {
-          returning.current = r;
-          show(parse(url), false);
-        } else addEventListener("popstate", () => go(r, replace), { once: true });
-        return;
+      if (returning.current && isList(r) && !waiting.current.length) {
+        returning.current = r;
+        return show(parse(url), false);
+      }
+      if (isTravelling() || e.modal) {
+        show(parse(url), false);
+        return wait(() => go(r, replace));
       }
       if (isList(r) && (e.d !== undefined || phone())) {
         if (e.d === undefined) {
@@ -129,7 +147,7 @@ export function useRoute(): { route: Route; go: (r: Route, replace?: boolean) =>
           // A la lista se vuelve, no se avanza: así «atrás» no reabre el correo que se acaba de cerrar.
           returning.current = r;
           show(parse(url), false);
-          history.go(-e.d);
+          travel(-e.d);
           return;
         } else if (e.d === 0 || replace) swap(e, url);
         else push({ d: 0 }, url);
@@ -148,7 +166,7 @@ export function useRoute(): { route: Route; go: (r: Route, replace?: boolean) =>
       }
       show(parse());
     },
-    [show, setMenu],
+    [show, setMenu, wait],
   );
   return { route, go, menu, setMenu };
 }

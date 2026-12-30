@@ -6,6 +6,7 @@ import { api, type MailboxAccount, type ScheduledMail } from "./api";
 import { splitAddress } from "./AddressField";
 import { accountColor } from "./format";
 import { Icon } from "./Icon";
+import { useDialog } from "./modals";
 import { accountLabel } from "./names";
 import { presets, toInput, when } from "./schedule";
 
@@ -25,9 +26,7 @@ export function ScheduleDialog({ initial, onClose, onPick, title, submit, extra 
   const [options] = useState(() => presets());
   const [value, setValue] = useState(() => toInput(initial ?? options.find((o) => o.label.startsWith("Mañana"))!.date));
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    ref.current?.showModal();
-  }, []);
+  useDialog(ref);
   const date = new Date(value);
   const valid = !Number.isNaN(date.getTime());
 
