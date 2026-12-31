@@ -4,6 +4,8 @@ De la versión más reciente a la más antigua. Las versiones siguen [SemVer](ht
 
 ## Sin publicar
 
+## 1.5.0 - 2026-12-31
+
 ### Añadido
 
 - Los borradores que prepara Claude pueden llevar formato: negritas, cursivas, colores, listas, enlaces, títulos, citas, código y tablas. Se ve igual en Carta y en Outlook, y se puede seguir editando. Lo escribe en Markdown, y un texto sin formato sale como antes.
