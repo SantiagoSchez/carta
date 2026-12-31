@@ -51,6 +51,9 @@
 //   GET    /api/uploads/:id                  ese adjunto, para verlo desde el editor (?download=1 para bajarlo)
 //   POST   /api/view-keys                    {paths}  firma esas rutas de adjuntos para abrirlas sin la cookie (?key=) → {keys}
 //   GET    /api/contacts?q=&limit=           direcciones para autocompletar, de la copia local
+//   GET    /api/avatars/:address             la foto o el logotipo de esa dirección (ver avatars.ts), con X-Avatar-Kind: photo|logo; 204 si no
+//                                            tiene, 503 si no se ha podido saber y 404 si están desactivadas
+//   PUT    /api/avatars                      {enabled}  si se buscan fuera las imágenes de los remitentes
 //   GET    /api/twb                          si hay token de twb y qué permite (lo prueba contra twb; ?check=0, sin probarlo)
 //   PUT    /api/twb/browser-url              {url}  la dirección con la que el navegador abre twb, para enseñar su diálogo ("", la del servidor)
 //   PUT    /api/twb/token, DELETE …          {token}  guarda el token de twb (de lectura y escritura) o lo quita
@@ -71,7 +74,8 @@ import { warmSession, withImap } from "./imap.js";
 import { inlinePart } from "./inline.js";
 import { decodeId, encodeId, type MessageRef } from "./messages.js";
 import type { Context } from "./mcp.js";
-import type { Prefs } from "./prefs.js";
+import type { Avatars } from "./avatars.js";
+import { normalizeExactEmail, type Prefs } from "./prefs.js";
 import { foldReactions } from "./reactions.js";
 import { refOf, summary, VIEWS, type Sort, type Store, type StoredMessage, type View } from "./store.js";
 import { hasOlder, loadOlder, olderTargets, type OlderQuery } from "./older.js";
@@ -92,6 +96,7 @@ export interface PwaContext extends Context {
   store: Store;
   syncer: Syncer;
   prefs: Prefs;
+  avatars: Avatars;
   scheduled: Scheduled;
   snoozer: Snoozer;
   /** Solo si está configurado (MAIL_TRACKING_URL). */
@@ -711,7 +716,34 @@ function mailboxes(ctx: PwaContext) {
     sync: ctx.syncer.statuses(),
     scheduled: ctx.scheduled.counts(),
     tracking: { enabled: !!ctx.tracking, byDefault: ctx.prefs.trackByDefault() },
+    senderImages: ctx.prefs.senderImages(),
   };
+}
+
+async function sendAvatar(ctx: PwaContext, address: string, res: ServerResponse) {
+  if (!ctx.prefs.senderImages()) throw new HttpError(404, "Las imágenes de los remitentes están desactivadas");
+  let addr: string;
+  try {
+    addr = normalizeExactEmail(address);
+  } catch (err) {
+    throw new HttpError(400, (err as Error).message);
+  }
+  const image = await ctx.avatars.find(addr);
+  const cache = { "Cache-Control": `private, max-age=${image?.provisional ? 300 : 86400}` };
+  if (!image) {
+    res.writeHead(204, cache);
+    res.end();
+    return;
+  }
+  res.writeHead(200, {
+    ...cache,
+    "Content-Type": image.type,
+    "Content-Length": String(image.data.length),
+    "X-Avatar-Kind": image.kind,
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; sandbox",
+  });
+  res.end(image.data);
 }
 
 function trackingReport(ctx: PwaContext, tracking: Tracking) {
@@ -904,6 +936,18 @@ export async function handlePwa(ctx: PwaContext, req: IncomingMessage, res: Serv
       }
     } else if (method !== "GET") return false;
     return ok({ addresses: ctx.prefs.remoteImages(), blocked: ctx.prefs.blockedRemoteImages() });
+  }
+  if (resource === "avatars") {
+    if (!id && method === "PUT") {
+      const enabled = boolField(await readJson(req, 10_000), "enabled");
+      ctx.prefs.setSenderImages(enabled);
+      return ok({ enabled });
+    }
+    if (id && !sub && method === "GET") {
+      await sendAvatar(ctx, id, res);
+      return true;
+    }
+    return false;
   }
   if (resource === "spam-rules" && !id) {
     if (method === "PUT") {

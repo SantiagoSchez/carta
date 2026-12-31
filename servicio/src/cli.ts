@@ -18,6 +18,7 @@ import { Scheduled } from "./scheduled.js";
 import { Snoozer } from "./snooze.js";
 import { FileSecretStore } from "./secrets.js";
 import { Prefs } from "./prefs.js";
+import { Avatars } from "./avatars.js";
 import { Store } from "./store.js";
 import { Syncer } from "./sync.js";
 import { createPixelServer, Tracking } from "./tracking.js";
@@ -82,7 +83,7 @@ async function main(argv: string[]) {
       const prefs = new Prefs(dir);
       store.setPins(prefs.pins());
       store.setSnoozes(prefs.snoozes());
-      const server: ServerContext = { ...ctx, store, prefs, syncer: undefined!, scheduled: undefined!, snoozer: undefined!, auth: new Auth(dir, secrets), updates: new UpdateChecker(dir, { branch: process.env.DEPLOY_BRANCH }) };
+      const server: ServerContext = { ...ctx, store, prefs, avatars: new Avatars(join(cacheDir(), "avatars"), () => prefs.senderImages()), syncer: undefined!, scheduled: undefined!, snoozer: undefined!, auth: new Auth(dir, secrets), updates: new UpdateChecker(dir, { branch: process.env.DEPLOY_BRANCH }) };
       // La sincronización lee las cuentas de server.settings, que cambian al guardarlas desde la API.
       server.syncer = new Syncer({ store, secrets, settings: () => server.settings, prefs });
       const pixel = trackingConfig();

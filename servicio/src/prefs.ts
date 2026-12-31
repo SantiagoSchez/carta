@@ -1,5 +1,6 @@
 // Preferencias de la PWA que son del usuario y no se pueden reconstruir: conversaciones fijadas y pospuestas, remitentes de
-// los que se muestran siempre las imágenes, lo aprendido de cada servidor al enviar, los botones de twb y su dirección. En <data>/preferencias.json (entra en la copia de seguridad).
+// los que se muestran siempre las imágenes, lo aprendido de cada servidor al enviar, los botones de twb y su dirección, y si se buscan las
+// imágenes de los remitentes. En <data>/preferencias.json (entra en la copia de seguridad).
 
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -23,6 +24,7 @@ interface Data {
   twbBrowserUrl: string;
   pgpSignByDefault: Record<string, boolean>;
   trackByDefault: boolean;
+  senderImages: boolean;
 }
 
 export class Prefs {
@@ -44,6 +46,7 @@ export class Prefs {
       twbBrowserUrl: raw.twbBrowserUrl ?? "",
       pgpSignByDefault: raw.pgpSignByDefault ?? {},
       trackByDefault: raw.trackByDefault ?? false,
+      senderImages: raw.senderImages ?? false,
     };
   }
 
@@ -215,6 +218,16 @@ export class Prefs {
 
   setTrackByDefault(on: boolean): void {
     this.data.trackByDefault = on;
+    this.save();
+  }
+
+  /** Si se buscan fuera la foto o el logotipo de cada remitente (avatars.ts). */
+  senderImages(): boolean {
+    return this.data.senderImages;
+  }
+
+  setSenderImages(on: boolean): void {
+    this.data.senderImages = on;
     this.save();
   }
 

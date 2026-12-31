@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Address, type ConversationSummary, type MailboxAccount, type ThreadMessageSummary } from "./api";
-import { accountColor, avatarColor, dateGroup, initials, longDate, shortDate, who } from "./format";
+import { Avatar } from "./Avatar";
+import { accountColor, dateGroup, longDate, shortDate, who } from "./format";
 import type { ConversationChange, Hold } from "./held";
 import { Icon, type IconName } from "./Icon";
 import { COLLAPSE_MS, collapse, LEAVE_MS, reducedMotion, RETURN_MS, useListMotion } from "./motion";
@@ -701,9 +702,7 @@ function Row({ c, route, go, activeId, onSelect, acc, from, lead, right, left, c
               go({ ...route, m: c.id, c: undefined }, !!route.m && matchMedia("(min-width: 761px)").matches);
             }}
           >
-            <span className="avatar" style={{ background: avatarColor(lead?.address) }} aria-hidden="true">
-              {initials(lead)}
-            </span>
+            <Avatar of={lead} />
             <span className="row-main">
               <span className="row-top">
                 {c.unread && <span className="unread-dot" aria-hidden="true" />}

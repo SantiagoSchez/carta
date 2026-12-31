@@ -7,6 +7,7 @@ De la versión más reciente a la más antigua. Las versiones siguen [SemVer](ht
 ### Añadido
 
 - Seleccionar varias conversaciones y eliminarlas, archivarlas, moverlas, darlas por leídas o no leídas, o marcarlas, todas a la vez, y deshacerlo si se han movido. En el móvil se empieza pulsando el avatar o dejando el dedo sobre una; con ratón, con la casilla que sale sobre el avatar, y con Mayús se elige un tramo. Con el teclado, la tecla X, que se cambia en Ajustes › Atajos. «Atrás» o Escape dejan de seleccionar.
+- La foto de Gravatar de cada remitente o, si no tiene, el logotipo de su dominio, en lugar de las iniciales. Está desactivado: se activa en Ajustes › Privacidad, que explica qué se envía a Gravatar y a DuckDuckGo. Las pide el servidor, así que los remitentes no se enteran. Si tu servidor filtra las salidas a internet, permite `gravatar.com` e `icons.duckduckgo.com`.
 
 ### Corregido
 

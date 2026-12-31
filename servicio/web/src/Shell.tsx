@@ -15,6 +15,7 @@ import { useRoute, type Route } from "./route";
 import { when } from "./schedule";
 import { ScheduledList, ScheduleDialog } from "./Scheduled";
 import { TrackingPage } from "./Tracking";
+import { enableSenderImages } from "./senderImages";
 import { Settings } from "./Settings";
 import { Sidebar } from "./Sidebar";
 import { UpdateBanner, useUpdates } from "./updates";
@@ -68,6 +69,7 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
     setJump({ id, explicit, seq: ++jumpSeq.current });
   }, []);
   const { data, version, refresh, syncNow } = useMailboxes();
+  useEffect(() => enableSenderImages(data?.senderImages ?? false), [data?.senderImages]);
   const updates = useUpdates();
   const [filters, setFiltersState] = useState(initialFilters);
   const setFilters = (f: Filters) => {

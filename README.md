@@ -65,6 +65,7 @@
 - **Reacciones** de Gmail y de Outlook que llegan por correo, como emojis bajo el mensaje al que responden.
 - **Búsqueda instantánea** sobre la copia local, con `de:`, `para:`, `asunto:` y `tiene:adjuntos`.
 - **Al momento**: el servidor vigila cada bandeja de entrada y la lista se refresca sola, sin recargar.
+- **La cara de quien te escribe** (opcional): su foto de Gravatar o el logotipo de su dominio en lugar de las iniciales. Desactivado de fábrica, porque [consulta a terceros](#seguridad).
 - **Imágenes de fuera bloqueadas** hasta que las pides: una vez, siempre para ese remitente o para todo su dominio.
 - **Carpetas**: mueve conversaciones entre ellas, crea las que te falten, borra las que te sobren y mira de un vistazo cuántos correos hay sin leer, o en total, en cada una.
 - **Todo el historial a mano**: Carta guarda los últimos 90 días y, al final de cada lista, trae más antiguos del servidor cuando se los pides.
@@ -388,6 +389,7 @@ Tiene que poder llegar a:
 | `login.microsoftonline.com` | Las cuentas de Microsoft 365 |
 | La dirección de `MAIL_TWB_URL` | twb, si lo usas |
 | `api.github.com` | El aviso de versiones nuevas |
+| `gravatar.com` e `icons.duckduckgo.com` | Las imágenes de los remitentes, si las activas |
 | `keys.openpgp.org` y el dominio de cada persona (también `openpgpkey.` delante) | Buscar claves PGP |
 
 </details>
@@ -479,6 +481,7 @@ Las dos mueven la rama `deploy`, que es la que puede seguir un servidor que se d
 - **Los secretos** de las cuentas viven en `secrets.json`, con permisos `0600`, y no vuelven al navegador. Ninguno va en el repositorio.
 - **El HTML de los correos** se muestra aislado y sin scripts.
 - **El correo se guarda en el servidor, no en el dispositivo**: la PWA se lo pide cada vez y, sin conexión, se abre pero no enseña correos. Solo los adjuntos y las imágenes que abres pueden quedarse hasta un día en la caché del navegador.
+- **Las imágenes de los remitentes**, si las activas en Ajustes › Privacidad, las pide el servidor, no el navegador, y las guarda en su caché. A DuckDuckGo le llegan los dominios de las personas con las que te escribes, sin el subdominio y sin los de correo personal; a Gravatar, el SHA-256 de cada dirección, con el que puede reconocer las que ya conoce. Los remitentes no se enteran.
 - **Lo que lee Claude sale de tu red**: va al proveedor del modelo. Si no quieres usarlo, no conectes el MCP ni twb.
 
 ## Licencia

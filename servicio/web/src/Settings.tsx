@@ -94,7 +94,7 @@ export function Settings({ route, go, mailboxes, onChanged, onLogout, onMenu, th
         {tab === "atajos" && <ShortcutsSettings />}
         {tab === "envio" && <SendingTab />}
         {tab === "seguimiento" && <TrackingSettings onChanged={onChanged} />}
-        {tab === "privacidad" && <PrivacyTab />}
+        {tab === "privacidad" && <PrivacyTab mailboxes={mailboxes} onChanged={onChanged} />}
         {tab === "twb" && <TwbTab />}
         {tab === "sincronizacion" && <SyncTab mailboxes={mailboxes} onChanged={onChanged} />}
         {tab === "acceso" && <AccessTab onLogout={onLogout} />}
@@ -938,7 +938,40 @@ function TwbTab() {
 
 // Privacidad
 
-function PrivacyTab() {
+function SenderImagesSetting({ enabled, onChanged }: { enabled: boolean; onChanged: () => void }) {
+  const [on, setOn] = useState(enabled);
+  const action = useAction();
+  useEffect(() => setOn(enabled), [enabled]);
+  const toggle = (next: boolean) => {
+    setOn(next);
+    void action.run(async () => {
+      try {
+        await api("/api/avatars", { method: "PUT", body: { enabled: next } });
+      } catch (e) {
+        setOn(!next);
+        throw e;
+      }
+      onChanged();
+    });
+  };
+  return (
+    <div className="stack small">
+      <h2>Imágenes de los remitentes</h2>
+      <label className="twb-check">
+        <input type="checkbox" checked={on} disabled={action.busy} onChange={(e) => toggle(e.target.checked)} />
+        <span>Mostrar la foto o el logotipo de cada persona en lugar de sus iniciales</span>
+      </label>
+      <p className="muted">
+        La foto es la de Gravatar y, si no tiene, se usa el logotipo de su dominio. Las pide el servidor de Carta, que las guarda, así que los remitentes no se enteran. Para encontrarlas se envía a
+        DuckDuckGo el dominio de las personas con las que te escribes, salvo los de correo personal como gmail.com, y a Gravatar un hash de cada dirección, con el que puede reconocer las que ya
+        conoce. Vale para todos los dispositivos.
+      </p>
+      <Feedback message={action.message} />
+    </div>
+  );
+}
+
+function PrivacyTab({ mailboxes, onChanged }: { mailboxes: Mailboxes | null; onChanged: () => void }) {
   const [addresses, setAddresses] = useState<string[] | null>(null);
   const [blocked, setBlocked] = useState<string[]>([]);
   const [trusted, setTrusted] = useState<string[]>([]);
@@ -997,6 +1030,8 @@ function PrivacyTab() {
   };
   return (
     <div className="stack">
+      {mailboxes && <SenderImagesSetting enabled={mailboxes.senderImages} onChanged={onChanged} />}
+
       <div className="stack small">
         <h2>Remitentes deseados</h2>
         <p className="muted">

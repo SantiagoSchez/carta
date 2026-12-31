@@ -1300,6 +1300,7 @@ label,
 }
 
 .avatar {
+  position: relative;
   display: grid;
   place-items: center;
   width: 2.25rem;
@@ -1310,6 +1311,33 @@ label,
   font-weight: 700;
   letter-spacing: 0.02em;
   flex: none;
+}
+
+/* La foto o el logotipo, encima de las iniciales. El fondo es blanco también en el tema oscuro: casi todos los logotipos
+   transparentes están hechos para verse sobre blanco. */
+.avatar-image {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.avatar-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* El logotipo cabe entero en el círculo, esquinas incluidas. */
+.avatar-image.logo {
+  padding: 16%;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.14);
+}
+
+.avatar-image.logo img {
+  object-fit: contain;
 }
 
 .avatar.small {

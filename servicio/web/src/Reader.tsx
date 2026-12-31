@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, partUrl, pgpAttachmentUrl, type Address, type FullMessage, type MailboxAccount, type MessageDetail, type PgpReadResult } from "./api";
 import { EmlDialog } from "./EmlDialog";
-import { accountColor, avatarColor, bytes, initials, longDate, shortDate, who } from "./format";
+import { Avatar } from "./Avatar";
+import { accountColor, bytes, longDate, shortDate, who } from "./format";
 import type { ConversationChange, Hold } from "./held";
 import { Icon } from "./Icon";
 import { MailFrame, PlainText, prepareHtml } from "./MailFrame";
@@ -734,9 +735,7 @@ function MessageCard({ msg, open, single, onToggle, onDeleteDraft, onSendDraft, 
   if (!open) {
     return (
       <button className="message-card folded" id={`m-${msg.id}`} onClick={onToggle} aria-expanded="false" title="Desplegar">
-        <span className="avatar small" style={{ background: avatarColor(msg.from?.address) }} aria-hidden="true">
-          {initials(msg.from)}
-        </span>
+        <Avatar of={msg.from} small />
         <span className="folded-from">{who(msg.from)}</span>
         <span className="folded-snippet">{msg.draft ? "[Borrador] " : ""}{msg.snippet}</span>
         {!!msg.reactions?.length && <span aria-label="Reacciones">{[...new Set(msg.reactions.map((r) => r.emoji))].join(" ")}</span>}
@@ -752,9 +751,7 @@ function MessageCard({ msg, open, single, onToggle, onDeleteDraft, onSendDraft, 
     <article className="message-card" id={`m-${msg.id}`}>
       {/* Se pliega solo con su botón: un clic en la cabecera (para seleccionar o copiar) no hace nada. */}
       <header className="message-head">
-        <span className="avatar" style={{ background: avatarColor(msg.from?.address) }} aria-hidden="true">
-          {initials(msg.from)}
-        </span>
+        <Avatar of={msg.from} />
         <div className="message-meta">
           <p className="message-from">
             {msg.from ? (
