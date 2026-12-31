@@ -1151,7 +1151,7 @@ label,
   font-size: 0.75rem;
 }
 
-/* Elegir varias: una casilla redonda encima del avatar, al pasar el ratón, con el teclado o cuando ya hay alguna elegida.
+/* Elegir varias: una casilla redonda encima del avatar, al pasar el ratón por él, con el teclado o cuando ya hay alguna elegida.
    En pantallas táctiles no se ve hasta entonces, pero pulsar el avatar ya elige. */
 .row-pick {
   position: absolute;
@@ -1178,7 +1178,8 @@ label,
   height: 2rem;
   border: 2px solid var(--ink-2);
   border-radius: 50%;
-  background: var(--panel);
+  /* El avatar se sigue viendo un poco debajo. */
+  background: color-mix(in srgb, var(--panel) 78%, transparent);
   color: var(--accent-ink);
   opacity: 0;
 }
@@ -1189,12 +1190,9 @@ label,
 }
 
 @media (hover: hover) {
-  .message-head-wrap:hover .row-pick-mark {
-    opacity: 1;
-  }
-
   .row-pick:hover .row-pick-mark {
     border-color: var(--accent);
+    opacity: 1;
   }
 }
 
