@@ -1,6 +1,6 @@
 // Conexión IMAP por cuenta y localización de carpetas por su atributo SPECIAL-USE.
 
-import { ImapFlow, type ListResponse } from "imapflow";
+import { ImapFlow, type ListResponse, type SearchObject } from "imapflow";
 import { accessToken } from "./auth/microsoft.js";
 import type { Account } from "./config.js";
 import { requireSecret, type SecretStore } from "./secrets.js";
@@ -32,6 +32,13 @@ export async function connect(account: Account, secrets: SecretStore, opts: { id
     throw new Error(`No se puede entrar por IMAP en «${account.id}» (${account.imap.host}): ${describe(err)}`);
   }
   return client;
+}
+
+/** Los UID que cumplen la búsqueda. imapflow devuelve false si el servidor la rechaza: aquí es un error, para no confundirlo con «no hay ninguno». */
+export async function searchUids(client: ImapFlow, criteria: SearchObject): Promise<number[]> {
+  const uids = await client.search(criteria, { uid: true });
+  if (!uids) throw new Error("El servidor ha rechazado la búsqueda");
+  return uids;
 }
 
 function describe(err: unknown): string {

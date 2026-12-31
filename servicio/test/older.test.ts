@@ -8,7 +8,7 @@ import { Syncer } from "../src/sync.js";
 
 const DAY = 86_400_000;
 interface Mail { uid: number; days: number; flagged?: boolean; labels?: string[] }
-const imap = vi.hoisted(() => ({ boxes: {} as Record<string, unknown[]>, list: [] as unknown[], fail: false, searches: 0 }));
+const imap = vi.hoisted(() => ({ boxes: {} as Record<string, unknown[]>, list: [] as unknown[], fail: false, refuse: false, searches: 0 }));
 const dateOf = (m: Mail) => new Date(Math.floor(Date.now() / DAY) * DAY - m.days * DAY + 3_600_000);
 
 vi.mock("../src/imap.js", async (orig) => ({
@@ -25,6 +25,7 @@ vi.mock("../src/imap.js", async (orig) => ({
       getMailboxLock: async (path: string) => ((open = path), { release: () => undefined }),
       search: async (q: { since?: Date; before?: Date; flagged?: boolean; gmraw?: string; uid?: string }) => {
         imap.searches++;
+        if (imap.refuse) return false;
         const day = (d: Date) => Math.floor(d.getTime() / DAY);
         const uids = q.uid ? new Set(expand(q.uid)) : null;
         return box()
@@ -54,6 +55,7 @@ const uids = (folder: string, account = "a") => store.uids(account, folder).sort
 beforeEach(() => {
   store = new Store(":memory:");
   imap.fail = false;
+  imap.refuse = false;
   imap.list = [box("INBOX"), box("Obras"), box("Drafts", "\\Drafts")];
   imap.boxes = { INBOX: [], Obras: [], Drafts: [] };
 });
@@ -131,6 +133,18 @@ describe("cargar más antiguos", () => {
     expect(store.olderScopes("g", ALL).map((s) => s.scope)).toEqual(["\\Inbox"]);
     expect(store.list({ account: "g", label: "Obras/Norte" })).toEqual([]);
     expect(scopeCriteria("Obras/Norte (2)")).toEqual({ gmraw: '{label:"Obras/Norte (2)" label:obras-norte--2-}' });
+  });
+
+  it("si el servidor rechaza la búsqueda, es un error: ni vacía la carpeta ni da por pedido nada", async () => {
+    imap.boxes.INBOX = [{ uid: 1, days: 1 }, { uid: 2, days: 300 }];
+    const a = acc("a");
+    await sync(a);
+    imap.refuse = true;
+    const syncer = new Syncer({ store, secrets, settings: () => ({ accounts: [a] }) as never });
+    await syncer.syncAll();
+    expect(uids("INBOX")).toEqual([1]);
+    expect(syncer.statuses().a).toMatchObject({ state: "error", lastError: expect.stringContaining("INBOX: El servidor ha rechazado la búsqueda") });
+    expect(await loadOlder(store, secrets, [a], { view: "inbox" })).toMatchObject({ loaded: 0, more: true, failed: [{ account: "a" }] });
   });
 
   it("si el servidor no responde lo dice, y no da por pedido nada", async () => {

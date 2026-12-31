@@ -10,7 +10,7 @@ import type { FetchMessageObject, ImapFlow, ListResponse, MessageAddressObject, 
 import { simpleParser } from "mailparser";
 import { toText } from "./html.js";
 import type { Account, Settings } from "./config.js";
-import { NON_MAIL, specialUseOf, withConnection } from "./imap.js";
+import { NON_MAIL, searchUids, specialUseOf, withConnection } from "./imap.js";
 import { scopeSearch } from "./older.js";
 import type { Prefs } from "./prefs.js";
 import { GMAIL_REACTION, gmailReaction, outlookReaction, reactionText, type Reaction } from "./reactions.js";
@@ -351,14 +351,14 @@ export class Syncer {
       const since = new Date(windowStart());
       // En Borradores se sincronizan todos: en Exchange algunos borradores tienen fecha interna rara o más de 90 días.
       const criteria = inDraftsFolder ? { all: true } : { since };
-      const inWindow = new Set((await client.search(criteria, { uid: true })) || []);
+      const inWindow = new Set(await searchUids(client, criteria));
       const onServer = new Set(inWindow);
       for (const s of store.olderScopes(account.id, folder.path)) {
-        for (const uid of (await client.search(scopeSearch(s.scope, s.since), { uid: true })) || []) onServer.add(uid);
+        for (const uid of await searchUids(client, scopeSearch(s.scope, s.since))) onServer.add(uid);
       }
       const kept = store.kept(account.id, folder.path);
       if (kept.length) {
-        const alive = new Set((await client.search({ uid: uidRange(kept) }, { uid: true })) || []);
+        const alive = new Set(await searchUids(client, { uid: uidRange(kept) }));
         store.unkeep(account.id, folder.path, kept.filter((u) => !alive.has(u)));
         for (const uid of alive) onServer.add(uid);
       }

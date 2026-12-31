@@ -4,7 +4,7 @@
 
 import type { ImapFlow, SearchObject } from "imapflow";
 import type { Account } from "./config.js";
-import { withConnection } from "./imap.js";
+import { searchUids, withConnection } from "./imap.js";
 import type { SecretStore } from "./secrets.js";
 import { VIEWS, type Store, type View } from "./store.js";
 import { downloadMessages, uidRange, windowStart } from "./sync.js";
@@ -85,7 +85,7 @@ async function loadTarget(client: ImapFlow, store: Store, account: Account, t: O
     const uidValidity = String(client.mailbox && client.mailbox.uidValidity);
     if (store.folder(t.account, t.folder)?.uidValidity !== uidValidity) throw new HttpError(409, "Esa carpeta aún se está sincronizando: prueba en un momento");
     const criteria = scopeCriteria(t.scope);
-    const search = async (extra: SearchObject) => (await client.search({ ...criteria, ...extra }, { uid: true })) || [];
+    const search = (extra: SearchObject) => searchUids(client, { ...criteria, ...extra });
     const floor = midnight(since ?? windowStart());
     const before = new Date(floor);
     const all = await search({ before });
