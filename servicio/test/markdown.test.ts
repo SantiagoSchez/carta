@@ -43,6 +43,17 @@ describe("markdownToHtml", () => {
     expect(html("| A | B |\n|---|--:|\n| 1 | **2** |")).toMatch(/<td style="[^"]*text-align:right;"><b>2<\/b><\/td>/);
   });
 
+  it("pone color al texto y al fondo, y no admite otro CSS", () => {
+    expect(html("Es [muy **urgente**]{color=red} y [esto]{color=#C00000 background=yellow}")).toBe(
+      '<div>Es <span style="color: red;">muy <b>urgente</b></span> y <span style="color: #c00000; background-color: yellow;">esto</span></div>',
+    );
+    expect(html("**[a]{background=yellow}** [[b](https://b.example)]{color=red}")).toBe(
+      '<div><b><span style="background-color: yellow;">a</span></b> <span style="color: red;"><a href="https://b.example">b</a></span></div>',
+    );
+    expect(html("[a]{color=red;position:fixed} [b]{color=url(x)}")).not.toContain("<span");
+    expect(text("Es [urgente]{color=red}")).toBe("Es urgente");
+  });
+
   it("no deja pasar HTML, direcciones javascript:, imágenes ni rayas", () => {
     const out = html('<script>x</script> [m](javascript:alert) ![i](https://p.example/x.png)\n\n***\n\n<img src="x">');
     expect(out).not.toMatch(/<(script|img|hr)|href="javascript/);

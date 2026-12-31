@@ -116,7 +116,7 @@ Después basta con pedírselo: «¿qué tengo sin leer de hoy?», «resúmeme es
 | `get_thread` | Los correos de su hilo |
 | `get_attachment` | Bajar un adjunto |
 | `prepare_attachment_upload` | Subir un fichero para adjuntarlo, sin que su contenido pase por el modelo |
-| `save_draft` | Guardar un borrador con la firma de la cuenta, en su hilo si es una respuesta. El texto admite formato en Markdown: negritas, listas, enlaces, títulos, citas, código y tablas |
+| `save_draft` | Guardar un borrador con la firma de la cuenta, en su hilo si es una respuesta. El texto admite formato en Markdown: negritas, colores, listas, enlaces, títulos, citas, código y tablas |
 
 El MCP consulta los buzones en directo, así que llega a todo el historial y no solo a los últimos 90 días.
 ### Desde un correo, con twb

@@ -38,7 +38,7 @@ Puedes leer, buscar y guardar borradores. NO puedes enviar: save_draft deja el c
 del servidor, con la firma de la cuenta, y el usuario lo revisa y lo envía desde Outlook o desde la PWA.
 Para responder, pasa reply_to_id: el borrador sale en su hilo, con la cita del original. Si revisas un borrador
 que ya guardaste, pasa su id en replace_draft_id para que no se acumulen versiones. El cuerpo va en Markdown (negritas,
-listas, enlaces, tablas…); get_message lo devuelve en texto, sin el formato: al revisarlo, vuelve a ponérselo.
+colores, listas, enlaces, tablas…); get_message lo devuelve en texto, sin el formato: al revisarlo, vuelve a ponérselo.
 Los identificadores de correo (id) son opacos: úsalos tal cual los devuelven las herramientas. Una dirección de la
 PWA (https://…/?m=…, la que trae una tarea lanzada desde twb) se lee con get_message pasándola en url.
 Adjuntos: los de otro correo, con from_message_id y filename; un fichero de tu máquina, con

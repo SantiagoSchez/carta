@@ -9,7 +9,8 @@ export type Font = Account["font"];
 /** Lo que admite el parámetro body de save_draft, para la descripción de la herramienta. */
 export const MARKDOWN_DOC =
   "**negrita**, *cursiva*, ~~tachado~~, [enlaces](https://…), listas con «- » o «1. » (anidadas, sangrando), «# » títulos, " +
-  "«> » citas, `código`, bloques entre ``` y tablas con |";
+  "«> » citas, `código`, bloques entre ```, tablas con | y color con [texto]{color=red}, [texto]{background=yellow} o los dos " +
+  "([texto]{color=#c00000 background=yellow}; nombres de CSS en inglés o #rrggbb)";
 
 /**
  * Sin HTML ni imágenes, y sin lo que cambiaría un texto escrito sin pensar en Markdown: el código por sangría, los títulos
@@ -18,6 +19,32 @@ export const MARKDOWN_DOC =
  */
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true }).disable(["code", "lheading", "hr", "reference", "image", "entity"]);
 md.linkify.set({ fuzzyLink: false, fuzzyEmail: false });
+
+const COLORS = /\{((?:color|background)=(?:#[0-9a-f]{6}|#[0-9a-f]{3}|[a-z]+)(?: +(?:color|background)=(?:#[0-9a-f]{6}|#[0-9a-f]{3}|[a-z]+))?)\}/iy;
+
+// Markdown no tiene colores: [texto]{color=red}, como los atributos de Pandoc. Solo pasan nombres y #rrggbb, no otro CSS.
+md.inline.ruler.before("link", "color", (state, silent) => {
+  if (state.src[state.pos] !== "[") return false;
+  const start = state.pos + 1;
+  const end = state.md.helpers.parseLinkLabel(state, state.pos);
+  if (end < 0) return false;
+  COLORS.lastIndex = end + 1;
+  const found = COLORS.exec(state.src);
+  if (!found) return false;
+  const after = COLORS.lastIndex;
+  if (!silent) {
+    const css = found[1]!.toLowerCase().split(/ +/).map((a) => `${a.replace("background=", "background-color: ").replace("color=", "color: ")};`);
+    const max = state.posMax;
+    state.pos = start;
+    state.posMax = end;
+    state.push("color_open", "span", 1).attrSet("style", css.join(" "));
+    state.md.inline.tokenize(state);
+    state.push("color_close", "span", -1);
+    state.posMax = max;
+  }
+  state.pos = after;
+  return true;
+});
 
 const MONO = "font-family: Consolas, 'Courier New', monospace;";
 const HEADING_SCALE: Record<string, number> = { h1: 1.5, h2: 1.25, h3: 1.1 };
