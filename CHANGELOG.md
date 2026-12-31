@@ -4,6 +4,8 @@ De la versión más reciente a la más antigua. Las versiones siguen [SemVer](ht
 
 ## Sin publicar
 
+## 1.4.0 - 2026-12-31
+
 ### Añadido
 
 - Seleccionar varias conversaciones y eliminarlas, archivarlas, moverlas, darlas por leídas o no leídas, o marcarlas, todas a la vez, y deshacerlo si se han movido. En el móvil se empieza pulsando el avatar o dejando el dedo sobre una; con ratón, con la casilla que sale sobre el avatar, y con Mayús se elige un tramo. Con el teclado, la tecla X, que se cambia en Ajustes › Atajos. «Atrás» o Escape dejan de seleccionar.
