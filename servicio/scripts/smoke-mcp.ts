@@ -77,7 +77,7 @@ if (draftAccount) {
   console.log("save_draft:", JSON.stringify(saved));
   const revised = await call("save_draft", {
     reply_to_id: target.id,
-    body: "Segunda versión del borrador de prueba (sustituye a la primera).\n\nDebería verse en Aptos 12 pt.\nUn saludo",
+    body: "Segunda versión del borrador de prueba (sustituye a la primera).\n\nDebería verse en Aptos 12 pt, con:\n\n- **negrita**\n- *cursiva*\n- un [enlace](https://ejemplo.example)\n\nUn saludo",
     replace_draft_id: saved.id,
     attachments,
   });

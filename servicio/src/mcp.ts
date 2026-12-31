@@ -5,6 +5,7 @@ import { z } from "zod";
 import { findAccount, publicUrl, type Settings } from "./config.js";
 import { resolveAttachments, saveDraft } from "./drafts.js";
 import { folderSummary, withImap } from "./imap.js";
+import { MARKDOWN_DOC } from "./markdown.js";
 import {
   attachmentsOf,
   byDateDesc,
@@ -36,7 +37,8 @@ const INSTRUCTIONS = `Correo del usuario: sus cuentas (consulta list_accounts), 
 Puedes leer, buscar y guardar borradores. NO puedes enviar: save_draft deja el correo en la carpeta Borradores
 del servidor, con la firma de la cuenta, y el usuario lo revisa y lo envía desde Outlook o desde la PWA.
 Para responder, pasa reply_to_id: el borrador sale en su hilo, con la cita del original. Si revisas un borrador
-que ya guardaste, pasa su id en replace_draft_id para que no se acumulen versiones.
+que ya guardaste, pasa su id en replace_draft_id para que no se acumulen versiones. El cuerpo va en Markdown (negritas,
+listas, enlaces, tablas…); get_message lo devuelve en texto, sin el formato: al revisarlo, vuelve a ponérselo.
 Los identificadores de correo (id) son opacos: úsalos tal cual los devuelven las herramientas. Una dirección de la
 PWA (https://…/?m=…, la que trae una tarea lanzada desde twb) se lee con get_message pasándola en url.
 Adjuntos: los de otro correo, con from_message_id y filename; un fichero de tu máquina, con
@@ -300,7 +302,10 @@ export function createMcpServer(ctx: Context): McpServer {
         subject: z.string().optional(),
         body: z
           .string()
-          .describe("Cuerpo en texto plano, sin firma ni cita (se añaden solas). Párrafos separados por una línea en blanco."),
+          .describe(
+            `Cuerpo en Markdown, sin firma ni cita (se añaden solas). Párrafos separados por una línea en blanco; un salto de línea se respeta. Admite ${MARKDOWN_DOC}. ` +
+              "Sin HTML ni imágenes. Para que una marca salga tal cual, ponle «\\» delante. Es un correo: usa el formato que ayude a leerlo, no más.",
+          ),
         replace_draft_id: z.string().optional().describe("id de un borrador anterior que este sustituye"),
         attachments: z
           .array(

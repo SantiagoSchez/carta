@@ -6,6 +6,7 @@ import type Mail from "nodemailer/lib/mailer/index.js";
 import type { ParsedMail } from "mailparser";
 import type { Account } from "./config.js";
 import { cutElements, innerBody } from "./html.js";
+import { fontStyle, markdownToHtml, markdownToText } from "./markdown.js";
 import { bodyText, formatAddresses, referencesOf } from "./messages.js";
 import type { Signature } from "./signatures.js";
 
@@ -14,7 +15,7 @@ export interface DraftInput {
   cc?: string[];
   bcc?: string[];
   subject?: string;
-  /** Texto plano: los párrafos se separan con una línea en blanco. */
+  /** Markdown; un texto sin marcas sale tal cual. Los párrafos se separan con una línea en blanco. */
   body: string;
   /** Adjuntos ya resueltos (contenido o ruta de fichero). */
   attachments?: Mail.Attachment[];
@@ -29,10 +30,6 @@ export interface Composed {
 
 export function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-}
-
-export function fontStyle(font: Account["font"]): string {
-  return `font-family: ${font.family.replace(/["<>]/g, "")}; font-size: ${font.size.replace(/["<>;]/g, "")}; color: rgb(0, 0, 0);`;
 }
 
 /**
@@ -124,8 +121,8 @@ export async function composeDraft(account: Account, input: DraftInput, signatur
 
   attachments.push(...(input.attachments ?? []));
 
-  let html = textToHtml(input.body, account.font);
-  let text = input.body.trim();
+  let html = markdownToHtml(input.body, account.font);
+  let text = markdownToText(input.body, account.font);
   if (signature) {
     // La fuente de la cuenta, de respaldo: los estilos que traiga la firma mandan.
     html += `\n<div style="${fontStyle(account.font)}"><br></div>\n<div class="signature" style="${fontStyle(account.font)}">${signature.html}</div>`;
