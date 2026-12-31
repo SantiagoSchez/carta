@@ -758,6 +758,7 @@ function Row({ c, route, go, activeId, onSelect, acc, from, lead, right, left, c
             aria-checked={picked}
             className="row-pick"
             aria-label={`Seleccionar «${c.subject || "(sin asunto)"}»`}
+            title="Seleccionar"
             {...touch}
             onClick={(e) => {
               if (suppressClick.current) suppressClick.current = false;
