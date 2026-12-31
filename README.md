@@ -70,6 +70,7 @@
 - **Todo el historial a mano**: Carta guarda los últimos 90 días y, al final de cada lista, trae más antiguos del servidor cuando se los pides.
 - **Posponer**: una conversación sale de la bandeja y vuelve arriba y sin leer a la hora que elijas, o antes si te responden. Al leerla, va a su sitio por su fecha.
 - **Correo no deseado** con memoria: al marcar un correo, los siguientes de ese remitente van a su sitio.
+- **Varias a la vez**: seleccionas las conversaciones que quieras y las eliminas, archivas, mueves o das por leídas de una vez.
 - **Deshacer** al archivar, eliminar, mover o marcar como no deseado. También se puede imprimir, y ver o descargar el `.eml`.
 
 ### ✍️ Escribir
@@ -86,7 +87,7 @@
 
 ### 🎛️ A tu gusto
 
-Tema claro, oscuro (también dentro de los correos) o el del sistema, cuatro paletas, y gestos y atajos de teclado distintos en cada dispositivo. De fábrica, los atajos son los de Gmail: `c` escribe, `j` y `k` recorren la lista, `r` responde, `e` archiva y `#` elimina. Las cuentas, las firmas y todo lo demás se configuran desde los ajustes de la app.
+Tema claro, oscuro (también dentro de los correos) o el del sistema, cuatro paletas, y gestos y atajos de teclado distintos en cada dispositivo. De fábrica, los atajos son los de Gmail: `c` escribe, `j` y `k` recorren la lista, `r` responde, `x` selecciona, `e` archiva y `#` elimina. Las cuentas, las firmas y todo lo demás se configuran desde los ajustes de la app.
 
 ## Claude y el correo
 

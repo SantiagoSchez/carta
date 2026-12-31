@@ -8,7 +8,9 @@ import { accountLabel, folderName, inInbox } from "./names";
 import { href, type Route } from "./route";
 import { activeFilters, matchesConversation, NO_FILTERS, type Filters } from "./useMessageList";
 import { when } from "./schedule";
+import type { BatchAction } from "./Shell";
 import { swipeLook, useSwipe, type SwipeAction } from "./swipe";
+import { rangeOf, type Selection } from "./useSelection";
 
 interface Props {
   route: Route;
@@ -37,6 +39,11 @@ interface Props {
   onSnooze: (c: ConversationSummary) => void;
   /** Acciones que aquí no tienen sentido: eliminar en la papelera, archivar en el archivo. */
   unavailable: SwipeAction[];
+  /** Las conversaciones elegidas para hacer algo con todas. */
+  selection: Selection;
+  onBatch: (action: BatchAction) => void;
+  /** Sin él, las elegidas no se pueden mover juntas. */
+  onMoveMany?: () => void;
   onCompose: () => void;
   /** Mensaje actualmente visible en el lector (se actualiza al hacer scroll dentro del hilo). */
   activeMessage?: string;
@@ -114,6 +121,45 @@ function FilterMenu({ filters, setFilters, onClose }: { filters: Filters; setFil
         En la búsqueda: <code>de:</code>, <code>para:</code>, <code>asunto:</code> y <code>tiene:adjuntos</code>.
       </p>
     </div>
+  );
+}
+
+/** Con conversaciones elegidas, en el sitio del título y la búsqueda: cuántas son y qué hacer con ellas. */
+function SelectionBar({ selection, where, visible, can, onBatch, onMove }: { selection: Selection; where: string; visible: ConversationSummary[]; can: (a: SwipeAction) => boolean; onBatch: (a: BatchAction) => void; onMove?: () => void }) {
+  const { items } = selection;
+  const unread = items.some((c) => c.unread);
+  const unflagged = items.some((c) => !c.flagged);
+  const button = (icon: IconName, label: string, run: (() => void) | undefined, look: { danger?: boolean; filled?: boolean; why?: string } = {}) => (
+    <button className={`icon-button ${look.danger ? "danger" : ""}`} onClick={run} disabled={!run} aria-label={label} title={run ? label : look.why}>
+      <Icon name={icon} filled={look.filled} />
+    </button>
+  );
+  return (
+    <>
+      <div className="list-title-row">
+        <button className="icon-button" onClick={selection.clear} aria-label="Dejar de seleccionar" title="Dejar de seleccionar">
+          <Icon name="close" />
+        </button>
+        <div className="list-heading">
+          <p className="list-title selection-count" role="status">
+            {items.length === 1 ? "1 seleccionada" : `${items.length} seleccionadas`}
+          </p>
+          <p className="list-sub">{where}</p>
+        </div>
+        {items.length < visible.length && (
+          <button className="ghost selection-all" onClick={() => selection.add(visible)} title={`Seleccionar las ${visible.length} de la lista`}>
+            Todas
+          </button>
+        )}
+      </div>
+      <div className="selection-actions" role="toolbar" aria-label="Acciones con las seleccionadas">
+        {can("trash") && button("trash", "Eliminar", () => onBatch("trash"), { danger: true })}
+        {can("archive") && button("archive", "Archivar", () => onBatch("archive"))}
+        {button("move", "Mover a…", onMove, { why: "Solo se pueden mover juntas las de una misma cuenta, y sin borradores" })}
+        {button(unread ? "mail" : "mailUnread", unread ? "Marcar como leídas" : "Marcar como no leídas", () => onBatch(unread ? "seen" : "unseen"))}
+        {button("flag", unflagged ? "Marcar" : "Quitar la marca", () => onBatch(unflagged ? "flag" : "unflag"), { filled: !unflagged })}
+      </div>
+    </>
   );
 }
 
@@ -277,6 +323,17 @@ export function MessageList(p: Props) {
     return out;
   }, [p.items, grouped]);
 
+  // Las que se ven: lo que hay en un grupo plegado no se elige sin querer.
+  const { selection } = p;
+  const visible = groups.flatMap((g) => (folded.has(g.name) ? [] : g.items));
+  const anchor = useRef<string | null>(null);
+  /** Elige o deja de elegir una; con Mayús, todas desde la última. */
+  function pick(c: ConversationSummary, range: boolean) {
+    if (range) selection.add(rangeOf(visible, selection.active ? anchor.current : null, c));
+    else selection.toggle(c);
+    anchor.current = c.id;
+  }
+
   function search(value: string) {
     setQuery(value);
     clearTimeout(typing.current);
@@ -311,31 +368,37 @@ export function MessageList(p: Props) {
   }
 
   return (
-    <section className="list-pane" ref={paneRef} aria-label={p.title}>
+    <section className={`list-pane ${selection.active ? "selecting" : ""}`} ref={paneRef} aria-label={p.title}>
       <header className="list-head">
-        <div className="list-title-row">
-          <button className="icon-button only-narrow-nav" onClick={p.onMenu} aria-label="Abrir el menú">
-            <Icon name="menu" />
-          </button>
-          <div className="list-heading">
-            <h1 className="list-title">{p.title}</h1>
-            <p className="list-sub" style={scope ? ({ "--acc": accountColor(scope.color) } as React.CSSProperties) : undefined}>
-              {scope && <span className="account-dot" aria-hidden="true" />}
-              {scope ? accountLabel(scope) : "Todas las cuentas"}
-            </p>
-          </div>
-          <div className="menu-anchor">
-            <button className={`icon-button filter-button ${nFilters || filters.sort !== "date" || filters.ascending ? "on" : ""}`} aria-haspopup="menu" aria-expanded={menu} aria-label="Filtrar y ordenar" onClick={() => setMenu(!menu)}>
-              <Icon name="filter" />
-              {nFilters > 0 && <span className="badge">{nFilters}</span>}
-            </button>
-            {menu && <FilterMenu filters={filters} setFilters={p.setFilters} onClose={() => setMenu(false)} />}
-          </div>
-        </div>
-        <div className="search">
-          <Icon name="search" size={18} />
-          <input type="search" placeholder="Buscar" aria-label="Buscar" value={query} onChange={(e) => search(e.target.value)} onKeyDown={(e) => e.key === "Escape" && search("")} />
-        </div>
+        {selection.active ? (
+          <SelectionBar selection={selection} where={p.title} visible={visible} can={(a) => can(a) !== "none"} onBatch={p.onBatch} onMove={p.onMoveMany} />
+        ) : (
+          <>
+            <div className="list-title-row">
+              <button className="icon-button only-narrow-nav" onClick={p.onMenu} aria-label="Abrir el menú">
+                <Icon name="menu" />
+              </button>
+              <div className="list-heading">
+                <h1 className="list-title">{p.title}</h1>
+                <p className="list-sub" style={scope ? ({ "--acc": accountColor(scope.color) } as React.CSSProperties) : undefined}>
+                  {scope && <span className="account-dot" aria-hidden="true" />}
+                  {scope ? accountLabel(scope) : "Todas las cuentas"}
+                </p>
+              </div>
+              <div className="menu-anchor">
+                <button className={`icon-button filter-button ${nFilters || filters.sort !== "date" || filters.ascending ? "on" : ""}`} aria-haspopup="menu" aria-expanded={menu} aria-label="Filtrar y ordenar" onClick={() => setMenu(!menu)}>
+                  <Icon name="filter" />
+                  {nFilters > 0 && <span className="badge">{nFilters}</span>}
+                </button>
+                {menu && <FilterMenu filters={filters} setFilters={p.setFilters} onClose={() => setMenu(false)} />}
+              </div>
+            </div>
+            <div className="search">
+              <Icon name="search" size={18} />
+              <input type="search" placeholder="Buscar" aria-label="Buscar" value={query} onChange={(e) => search(e.target.value)} onKeyDown={(e) => e.key === "Escape" && search("")} />
+            </div>
+          </>
+        )}
         {route.q && (
           <div className="scope" role="group" aria-label="Dónde buscar">
             <button className={route.scope !== "carpeta" ? "on" : ""} aria-pressed={route.scope !== "carpeta"} onClick={() => go({ ...route, scope: undefined, m: undefined }, true)}>
@@ -393,6 +456,9 @@ export function MessageList(p: Props) {
                     canSnooze={canSnooze(c)}
                     canTrash={can("trash") !== "none"}
                     onMove={c.draft || route.view === "drafts" ? undefined : () => p.onMove(c)}
+                    picked={selection.has(c)}
+                    picking={selection.active}
+                    onPick={(range) => pick(c, range)}
                     expanded={expandedId === c.id}
                     onToggleExpand={() => setExpandedId((prev) => (prev === c.id ? null : c.id))}
                     onExpand={() => setExpandedId(c.messages && c.messages.length > 1 ? c.id : null)}
@@ -430,6 +496,7 @@ export function MessageList(p: Props) {
 }
 
 const ARM = 88; // a partir de aquí, al soltar se hace la acción
+const PRESS_MS = 450; // con el dedo quieto este tiempo, se elige
 const EDGE = 28; // desde el borde izquierdo se abre el menú: eso no es de la fila
 
 interface RowProps {
@@ -446,6 +513,11 @@ interface RowProps {
   canTrash: boolean;
   canSnooze: boolean;
   onMove?: () => void;
+  /** Está elegida. */
+  picked: boolean;
+  /** Hay alguna elegida: pulsar una fila la elige, en lugar de abrirla. */
+  picking: boolean;
+  onPick: (range: boolean) => void;
   expanded: boolean;
   onToggleExpand: () => void;
   onExpand: () => void;
@@ -455,9 +527,10 @@ interface RowProps {
 /**
  * Una conversación de la lista. Con ratón, los botones aparecen al pasar por encima; en pantallas táctiles,
  * deslizarla hacia un lado hace la acción elegida en Ajustes, Gestos. El anillo del avatar es el color de la cuenta.
+ * Con la casilla que sale sobre el avatar, o dejando el dedo encima, se elige para hacer algo con varias a la vez.
  * Si el hilo tiene más de un correo, se puede desplegar como en Outlook para ver cada mensaje debajo.
  */
-function Row({ c, route, go, activeId, onSelect, acc, from, lead, right, left, canTrash, canSnooze, onMove, expanded, onToggleExpand, onExpand, onRun }: RowProps) {
+function Row({ c, route, go, activeId, onSelect, acc, from, lead, right, left, canTrash, canSnooze, onMove, picked, picking, onPick, expanded, onToggleExpand, onExpand, onRun }: RowProps) {
   const drag = useRef<{ x: number; y: number; horizontal?: boolean; dx: number; armed: boolean } | null>(null);
   const [dx, setDx] = useState<number | null>(null);
   const [leaving, setLeaving] = useState(0);
@@ -469,6 +542,22 @@ function Row({ c, route, go, activeId, onSelect, acc, from, lead, right, left, c
   const runRef = useRef(onRun);
   runRef.current = onRun;
   const suppressClick = useRef(false);
+  /** El dedo está encima: pasado un momento sin moverse, se elige. */
+  const pressing = useRef<number | undefined>(undefined);
+  const release = () => {
+    clearTimeout(pressing.current);
+    pressing.current = undefined;
+  };
+  useEffect(() => release, []);
+  const press = () => {
+    release();
+    drag.current = null;
+    suppressClick.current = true;
+    navigator.vibrate?.(12);
+    onPickRef.current(false);
+  };
+  const onPickRef = useRef(onPick);
+  onPickRef.current = onPick;
   const hasThread = !!(c.messages && c.messages.length > 1);
   const isExpanded = hasThread && expanded;
   const activeHere = matchesConversation(c, activeId);
@@ -490,7 +579,13 @@ function Row({ c, route, go, activeId, onSelect, acc, from, lead, right, left, c
     // Tras deslizar, el navegador no suele mandar el clic que se iba a ignorar: este toque ya es otro.
     suppressClick.current = false;
     const t = e.touches[0];
+    release();
+    if (e.touches.length > 1) {
+      drag.current = null;
+      return setDx(null);
+    }
     drag.current = t && !leaving && t.clientX > EDGE ? { x: t.clientX, y: t.clientY, dx: 0, armed: false } : null;
+    if (drag.current) pressing.current = window.setTimeout(press, PRESS_MS);
   };
   const onTouchMove = (e: React.TouchEvent) => {
     const d = drag.current;
@@ -499,7 +594,9 @@ function Row({ c, route, go, activeId, onSelect, acc, from, lead, right, left, c
     const mx = t.clientX - d.x;
     const my = t.clientY - d.y;
     if (d.horizontal === undefined && (Math.abs(mx) > 10 || Math.abs(my) > 10)) d.horizontal = Math.abs(mx) > Math.abs(my);
-    if (!d.horizontal) return;
+    if (d.horizontal !== undefined) release();
+    // Mientras se eligen varias no hay gestos: un roce no elimina nada.
+    if (!d.horizontal || picking) return;
     const side = mx > 0 ? right : left;
     // Hacia un lado sin acción, la fila apenas cede.
     d.dx = side === "none" ? Math.sign(mx) * Math.min(Math.abs(mx) * 0.15, 16) : mx;
@@ -509,6 +606,7 @@ function Row({ c, route, go, activeId, onSelect, acc, from, lead, right, left, c
     setDx(d.dx);
   };
   const onTouchEnd = () => {
+    release();
     const d = drag.current;
     drag.current = null;
     if (!d?.horizontal) return;
@@ -533,11 +631,29 @@ function Row({ c, route, go, activeId, onSelect, acc, from, lead, right, left, c
     onRun(side);
   };
 
+  const touch = {
+    onTouchStart,
+    onTouchMove,
+    onTouchEnd,
+    onTouchCancel: () => {
+      release();
+      drag.current = null;
+      setDx(null);
+      settle();
+    },
+    // En Android, dejar el dedo sobre un enlace abre su menú: aquí elige la fila.
+    onContextMenu: (e: React.MouseEvent) => {
+      if (pressing.current !== undefined) press();
+      else if (!suppressClick.current) return;
+      e.preventDefault();
+    },
+  };
+
   return (
     <li
       ref={itemRef}
       data-motion={c.id}
-      className={`message-item ${acted ? `acted-${acted}` : ""} ${leaving ? "leaving" : ""} ${parentSelected ? "selected" : ""} ${isExpanded ? "expanded" : ""} ${c.pinned ? "pinned" : ""} ${c.unread ? "unread" : ""} ${dx !== null ? "dragging" : ""}`}
+      className={`message-item ${acted ? `acted-${acted}` : ""} ${leaving ? "leaving" : ""} ${parentSelected ? "selected" : ""} ${picked ? "picked" : ""} ${isExpanded ? "expanded" : ""} ${c.pinned ? "pinned" : ""} ${c.unread ? "unread" : ""} ${dx !== null ? "dragging" : ""}`}
       style={{ "--acc": accountColor(acc?.color) } as React.CSSProperties}
     >
       <div className="message-head-wrap">
@@ -566,16 +682,10 @@ function Row({ c, route, go, activeId, onSelect, acc, from, lead, right, left, c
           <a
             href={href({ ...route, m: c.id })}
             className="message-row"
+            onMouseDown={(e) => e.shiftKey && e.preventDefault()}
             aria-current={parentSelected ? "true" : undefined}
             title={acc ? accountLabel(acc) : undefined}
-            onTouchStart={onTouchStart}
-            onTouchMove={onTouchMove}
-            onTouchEnd={onTouchEnd}
-            onTouchCancel={() => {
-              drag.current = null;
-              setDx(null);
-              settle();
-            }}
+            {...touch}
             onClick={(e) => {
               if (suppressClick.current) {
                 e.preventDefault();
@@ -584,6 +694,7 @@ function Row({ c, route, go, activeId, onSelect, acc, from, lead, right, left, c
               }
               if (e.metaKey || e.ctrlKey) return;
               e.preventDefault();
+              if (picking || e.shiftKey) return onPick(e.shiftKey);
               // Abrir otro correo cierra el editor (que guarda antes lo escrito), despliega el hilo y enfoca el más reciente.
               onExpand();
               onSelect?.(c.messages?.[0]?.id ?? c.id, false);
@@ -641,6 +752,20 @@ function Row({ c, route, go, activeId, onSelect, acc, from, lead, right, left, c
               </span>
             </span>
           </a>
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={picked}
+            className="row-pick"
+            aria-label={`Seleccionar «${c.subject || "(sin asunto)"}»`}
+            {...touch}
+            onClick={(e) => {
+              if (suppressClick.current) suppressClick.current = false;
+              else onPick(e.shiftKey);
+            }}
+          >
+            <span className="row-pick-mark">{picked && <Icon name="check" size={18} />}</span>
+          </button>
         </div>
         <span className="row-actions">
           {canSnooze && (

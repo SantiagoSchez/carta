@@ -1,6 +1,6 @@
 import type { TwbAction } from "./TwbActions";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type FullMessage } from "./api";
+import { api, type ConversationSummary, type FullMessage } from "./api";
 import { TooltipLayer } from "./Tooltip";
 import { Composer, type ComposeSnapshot, type Outgoing } from "./Composer";
 import { undoSeconds } from "./sending";
@@ -19,9 +19,15 @@ import { Settings } from "./Settings";
 import { Sidebar } from "./Sidebar";
 import { UpdateBanner, useUpdates } from "./updates";
 import { useMailboxes } from "./useMailboxes";
+import { nextAfter, useSelection } from "./useSelection";
 import { matchesConversation, NO_FILTERS, useMessageList, type Filters } from "./useMessageList";
 
 const SORT_KEY = "correo.orden";
+
+/** Lo que se puede hacer con varias conversaciones a la vez (POST /api/batch). */
+export type BatchAction = "trash" | "archive" | "move" | "seen" | "unseen" | "flag" | "unflag";
+
+const BATCH_VERBS: Record<BatchAction, string> = { trash: "eliminar", archive: "archivar", move: "mover", seen: "marcar como leídas", unseen: "marcar como no leídas", flag: "marcar", unflag: "desmarcar" };
 
 interface Toast {
   text: string;
@@ -44,6 +50,9 @@ function initialFilters(): Filters {
     return NO_FILTERS;
   }
 }
+
+/** Solo se mueven juntas las de una misma cuenta, y los borradores no se mueven. */
+const canMoveTogether = (picked: ConversationSummary[], r: Route) => r.view !== "drafts" && picked.every((c) => !c.draft && c.account === picked[0]!.account);
 
 /** El editor se abre sobre los buzones: desde otra página, sobre la bandeja de entrada. */
 const mailRoute = (r: Route): Route => (r.page === "mail" ? r : { page: "mail", view: "inbox" });
@@ -81,6 +90,10 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
   }, [route.page]);
   const list = useMessageList(route, version, filters);
   const heading = title(route, accounts);
+  const listScope = JSON.stringify([route.page, route.view, route.account, route.folder, route.label, route.q, route.scope, filters]);
+  const listScopeRef = useRef(listScope);
+  listScopeRef.current = listScope;
+  const selection = useSelection(list.items, listScope);
 
   useEffect(() => {
     if (!route.m) {
@@ -338,7 +351,7 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
   const unavailable: SwipeAction[] = [...(inTrash ? (["trash"] as const) : []), ...(inArchive ? (["archive"] as const) : [])];
 
   // «Mover a…»: la conversación que se mueve, mientras se elige la carpeta. Y la cuenta en la que se crea una carpeta.
-  const [moving, setMoving] = useState<{ id: string; account: string; folder: string } | null>(null);
+  const [moving, setMoving] = useState<{ id: string; account: string; folder: string; many?: ConversationSummary[] } | null>(null);
   const [newFolderIn, setNewFolderIn] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<{ account: string; path: string } | null>(null);
 
@@ -393,6 +406,75 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
     },
     [list, route, go, say, refresh],
   );
+
+  /** Lo mismo con varias a la vez, en una sola petición. Si alguna falla, vuelve a la lista y se dice. */
+  const batch = useCallback(
+    async (action: BatchAction, picked: ConversationSummary[], to?: { path: string; name: string }) => {
+      if (!picked.length) return;
+      const removes = action === "trash" || action === "archive" || action === "move";
+      const scope = listScopeRef.current;
+      const places = picked.map((c) => list.items.findIndex((m) => m.id === c.id));
+      const gone = new Set(picked.map((c) => c.id));
+      const open = list.items.findIndex((m) => matchesConversation(m, route.m));
+      const next = nextAfter(list.items, open, gone);
+      const held = new Map(
+        picked.map((c) => [
+          c.id,
+          removes
+            ? list.hold(c.id)
+            : list.change(c.id, action === "seen" || action === "unseen" ? { unread: action === "unseen", unreadCount: action === "unseen" ? 1 : 0 } : { flagged: action === "flag" }),
+        ]),
+      );
+      selection.clear();
+      if (removes && open >= 0 && gone.has(list.items[open]!.id)) go({ ...route, m: matchMedia("(min-width: 761px)").matches ? next?.id : undefined }, true);
+      const drafts = route.view === "drafts";
+      const amount = (n: number) => (drafts ? (n === 1 ? "1 borrador" : `${n} borradores`) : n === 1 ? "1 conversación" : `${n} conversaciones`);
+      const ending = (n: number) => `${drafts ? "o" : "a"}${n === 1 ? "" : "s"}`;
+      pending.current++;
+      try {
+        const res = await api<{ done: string[]; failed: { ids: string[]; error: string }[]; undo?: unknown }>("/api/batch", {
+          method: "POST",
+          body: { ids: [...gone], action, thread: !drafts, ...(to ? { to: to.path, label: route.label } : {}) },
+        });
+        for (const id of res.done) held.get(id)?.done();
+        const failed = res.failed.flatMap((f) => f.ids);
+        for (const id of failed) held.get(id)?.cancel();
+        if (failed.length) list.reload();
+        const undo = async () => {
+          setToast(null);
+          const back = new Set(res.done);
+          for (const id of back) held.get(id)?.cancel();
+          // De arriba abajo, para que cada una caiga donde estaba. Si ya se ve otra bandeja, no van en ella.
+          if (listScopeRef.current === scope) picked.forEach((c, i) => back.has(c.id) && list.restore(c, Math.max(places[i]!, 0)));
+          try {
+            await api("/api/undo", { method: "POST", body: res.undo });
+            say(res.done.length === 1 ? "Ha vuelto a su sitio" : "Han vuelto a su sitio");
+          } catch (err) {
+            say(`No se ha podido deshacer: ${(err as Error).message}`, true);
+            list.reload();
+          }
+        };
+        const n = res.done.length;
+        const action8 = res.undo ? { label: "Deshacer", run: () => void undo() } : undefined;
+        if (failed.length) say(`No se ${failed.length === 1 ? "ha" : "han"} podido ${BATCH_VERBS[action]} ${n ? `${failed.length} de ${picked.length}` : amount(failed.length)}: ${res.failed[0]!.error}`, true, action8, 8000);
+        else if (action === "trash") say(`${amount(n)} a Elementos eliminados`, false, action8, 8000);
+        else if (action === "archive") say(`${amount(n)} archivad${ending(n)}`, false, action8, 8000);
+        else if (to) say(`${amount(n)} movid${ending(n)} a «${to.name}»`, false, action8, 8000);
+        void refresh(true);
+      } catch (e) {
+        for (const h of held.values()) h.cancel();
+        say(`No se han podido ${BATCH_VERBS[action]}: ${(e as Error).message}`, true);
+        list.reload();
+      } finally {
+        pending.current--;
+      }
+    },
+    [list, route, go, say, refresh, selection],
+  );
+  const moveMany = useCallback((picked: ConversationSummary[]) => {
+    const [first] = picked;
+    if (first) setMoving({ id: first.id, account: first.account, folder: picked.every((c) => c.folder === first.folder) ? first.folder : "", many: picked });
+  }, []);
 
   // «Posponer»: la conversación, mientras se elige la hora (con la que tenía, si ya estaba pospuesta).
   const [snoozing, setSnoozing] = useState<{ id: string; snoozedUntil: string | null } | null>(null);
@@ -490,6 +572,13 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
       const i = list.items.findIndex((m) => matchesConversation(m, route.m));
       const item = list.items[i];
       const isDraft = !!item?.draft || route.view === "drafts";
+      // Con varias elegidas, los atajos son para ellas; los que son de una sola no hacen nada.
+      if (selection.active) {
+        if (id === "back") return selection.clear();
+        if ((id === "trash" || id === "archive") && !unavailable.includes(id)) return void batch(id, selection.items);
+        if (id === "move" && canMoveTogether(selection.items, route)) return moveMany(selection.items);
+        if (!["next", "prev", "select", "search", "compose"].includes(id)) return;
+      }
       // Se responde al último correo del hilo que no sea un borrador, como los botones del lector.
       const answer = (mode: "reply" | "replyall" | "forward") => {
         const to = item ? (item.messages ? item.messages.find((m) => !m.draft)?.id : item.draft ? undefined : item.id) : route.m;
@@ -507,6 +596,9 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
         }
         case "back":
           if (route.m) go({ ...route, m: undefined });
+          break;
+        case "select":
+          if (item) selection.toggle(item);
           break;
         case "search":
           document.querySelector<HTMLInputElement>(".search input")?.focus();
@@ -537,7 +629,7 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [route, list.items, go, compose, removeTo, onSelectMessage, unavailable, accounts]);
+  }, [route, list.items, go, compose, removeTo, onSelectMessage, unavailable, accounts, selection, batch, moveMany]);
 
   const movingAccount = accounts.find((a) => a.id === moving?.account);
   const newFolderAccount = accounts.find((a) => a.id === newFolderIn);
@@ -587,6 +679,9 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
               onMove={setMoving}
               onSnooze={setSnoozing}
               unavailable={unavailable}
+              selection={selection}
+              onBatch={(action) => void batch(action, selection.items)}
+              onMoveMany={canMoveTogether(selection.items, route) ? () => moveMany(selection.items) : undefined}
               onCompose={() => compose("new")}
               activeMessage={activeMessage ?? route.m}
               onSelectMessage={onSelectMessage}
@@ -626,7 +721,7 @@ export function Shell({ onLogout, theme, setTheme }: { onLogout: () => void; the
             onCreated={() => void refresh()}
             onPick={(to) => {
               setMoving(null);
-              void removeTo(moving.id, "move", to);
+              void (moving.many ? batch("move", moving.many, to) : removeTo(moving.id, "move", to));
             }}
           />
         )}

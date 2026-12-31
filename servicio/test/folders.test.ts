@@ -150,6 +150,60 @@ describe("mover a una carpeta", () => {
   });
 });
 
+describe("acciones sobre varias conversaciones", () => {
+  const LIST = [folder("INBOX", "\\Inbox"), folder("Enviados", "\\Sent"), folder("Papelera", "\\Trash"), folder("Clientes"), folder(ALL, "\\All")];
+  const batch = (body: object) => call("/api/batch", body);
+
+  it("elimina las de la misma carpeta en una sola orden, sin lo enviado, y se deshace de una vez", async () => {
+    imap.list = LIST;
+    const a = msg({ uid: 1, messageId: "<a@x>" });
+    const a2 = msg({ uid: 2, messageId: "<a2@x>", inReplyTo: "<a@x>" });
+    const sent = msg({ folder: "Enviados", uid: 5, messageId: "<s@x>", inReplyTo: "<a@x>" });
+    const b = msg({ uid: 3, messageId: "<b@x>", subject: "Otra" });
+    const other = msg({ uid: 4, messageId: "<c@x>", subject: "Se queda" });
+    ctx.store.insert([a, a2, sent, b, other]);
+    const r = await batch({ ids: [idOf(a2), idOf(b)], action: "trash", thread: true });
+    expect(r.status).toBe(200);
+    expect(r.data.failed).toEqual([]);
+    expect(imap.calls).toEqual([["move", "1,2,3", "Papelera"]]);
+    expect(ctx.store.uids("estudio", "INBOX")).toEqual([4]);
+    expect(ctx.store.uids("estudio", "Enviados")).toEqual([5]);
+    expect(r.data.undo.moves).toMatchObject([{ from: "Papelera", to: "INBOX", uids: [101, 102, 103] }]);
+  });
+
+  it("con varias cuentas, si una falla las demás siguen y se dice cuáles", async () => {
+    // Sin carpeta de archivo, en «estudio» no se puede; en Gmail basta con quitar la etiqueta.
+    imap.list = LIST;
+    const a = msg({ uid: 1 });
+    const g = msg({ account: "gmail", folder: ALL, uid: 10, gmThreadId: "9", labels: ["\\Inbox"] });
+    ctx.store.insert([a, g]);
+    const gone = idOf(msg({ uid: 77 }));
+    const { data } = await batch({ ids: [idOf(a), idOf(g), gone], action: "archive", thread: true });
+    expect(data.done).toEqual([idOf(g)]);
+    expect(data.failed.flatMap((f: { ids: string[] }) => f.ids).sort()).toEqual([idOf(a), gone].sort());
+    expect(imap.calls).toEqual([["remove", "10", ["\\Inbox"]]]);
+    expect(ctx.store.uids("estudio", "INBOX")).toEqual([1]);
+    expect(data.undo.labels).toHaveLength(1);
+  });
+
+  it("marca como leídas solo las que no lo están, con su hilo", async () => {
+    const a = msg({ uid: 1, messageId: "<a@x>" });
+    const a2 = msg({ uid: 2, messageId: "<a2@x>", inReplyTo: "<a@x>" });
+    const b = msg({ uid: 3, subject: "Otra", seen: true });
+    ctx.store.insert([a, a2, b]);
+    expect((await batch({ ids: [idOf(a2), idOf(b)], action: "seen", thread: true })).data.failed).toEqual([]);
+    expect(imap.calls).toHaveLength(1);
+    expect(String(imap.calls[0]![1]).split(",").sort()).toEqual(["1", "2"]);
+    expect(ctx.store.get(decodeId(idOf(a)))!.seen).toBe(true);
+  });
+
+  it("rechaza lo que no entiende", async () => {
+    expect((await batch({ ids: [], action: "trash" })).status).toBe(400);
+    expect((await batch({ ids: ["x"], action: "quemar" })).status).toBe(400);
+    expect((await batch({ ids: ["x"], action: "move" })).status).toBe(400);
+  });
+});
+
 describe("crear carpetas", () => {
   it("la crea dentro de otra y sale en la barra lateral sin esperar a la sincronización", async () => {
     imap.list = [folder("INBOX", "\\Inbox"), folder("Clientes")];

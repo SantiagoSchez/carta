@@ -4,6 +4,14 @@ De la versión más reciente a la más antigua. Las versiones siguen [SemVer](ht
 
 ## Sin publicar
 
+### Añadido
+
+- Seleccionar varias conversaciones y eliminarlas, archivarlas, moverlas, darlas por leídas o no leídas, o marcarlas, todas a la vez, y deshacerlo si se han movido. En el móvil se empieza pulsando el avatar o dejando el dedo sobre una; con ratón, con la casilla que sale sobre el avatar, y con Mayús se elige un tramo. Con el teclado, la tecla X, que se cambia en Ajustes › Atajos. «Atrás» o Escape dejan de seleccionar.
+
+### Corregido
+
+- Si el servidor de correo rechazaba una búsqueda al sincronizar, Carta daba la carpeta por vacía y quitaba sus correos de la lista y del número de la barra lateral, sin avisar. Ahora los conserva y lo dice como error de la cuenta.
+
 ## 1.3.1 - 2026-12-30
 
 ### Cambiado

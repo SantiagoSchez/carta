@@ -1151,6 +1151,101 @@ label,
   font-size: 0.75rem;
 }
 
+/* Elegir varias: una casilla redonda encima del avatar, al pasar el ratón, con el teclado o cuando ya hay alguna elegida.
+   En pantallas táctiles no se ve hasta entonces, pero pulsar el avatar ya elige. */
+.row-pick {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  bottom: 0;
+  left: 1.7rem;
+  width: 2.4rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  touch-action: pan-y;
+  outline-offset: -2px;
+}
+
+.row-pick-mark {
+  position: absolute;
+  top: 0.675rem;
+  left: 0.15rem;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border: 2px solid var(--ink-2);
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--accent-ink);
+  opacity: 0;
+}
+
+.selecting .row-pick-mark,
+.row-pick:focus-visible .row-pick-mark {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .message-head-wrap:hover .row-pick-mark {
+    opacity: 1;
+  }
+
+  .row-pick:hover .row-pick-mark {
+    border-color: var(--accent);
+  }
+}
+
+.message-item.picked .row-pick-mark {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.message-item.picked .message-row-shell,
+.message-item.picked .message-head-wrap:hover .message-row-shell {
+  --row-bg: var(--accent-tint);
+}
+
+/* Los botones de una sola fila estorban, y dejar el dedo encima no debe seleccionar texto ni abrir el menú del enlace. */
+.selecting .row-actions,
+.selecting .compose-fab {
+  display: none !important;
+}
+
+.selecting .message-head-wrap .row-top {
+  padding-right: 0 !important;
+}
+
+@media (pointer: coarse) {
+  .message-row,
+  .row-pick {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+
+.selection-count {
+  margin: 0;
+}
+
+.selection-all {
+  flex: none;
+}
+
+/* Como el título y la búsqueda de siempre, de alto, para que la lista no se mueva al empezar a elegir. */
+.selection-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.selection-actions .icon-button:disabled {
+  opacity: 0.4;
+}
+
 /* Debajo de la fila, mientras se desliza: la acción de ese lado, en gris hasta que al soltar se haría. */
 .swipe-bg,
 .gesture-sample {
