@@ -943,10 +943,10 @@ function MessageCard({ msg, open, single, onToggle, onDeleteDraft, onSendDraft, 
           </div>
         </div>
       )}
-      {prepared && prepared.remote > 0 && msg.remoteImages && (
+      {prepared && prepared.remote > 0 && msg.remoteImages && msg.remoteImagesRule && (
         <p className="remote-note">
-          Las imágenes de {ruleLabel(msg.remoteImagesRule ?? senderAddr)} se muestran siempre.{" "}
-          {msg.remoteImagesRule?.startsWith("*@") && senderAddr ? (
+          Las imágenes de {ruleLabel(msg.remoteImagesRule)} se muestran siempre.{" "}
+          {msg.remoteImagesRule.startsWith("*@") && senderAddr ? (
             <>
               <button
                 className="link-button"
@@ -973,7 +973,7 @@ function MessageCard({ msg, open, single, onToggle, onDeleteDraft, onSendDraft, 
               className="link-button"
               onClick={() => {
                 setShowOnce(false);
-                onTrust({ address: msg.remoteImagesRule ?? senderAddr, allowed: false });
+                onTrust({ address: msg.remoteImagesRule!, allowed: false });
               }}
             >
               Bloquearlas

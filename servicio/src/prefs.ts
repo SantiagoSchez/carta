@@ -1,5 +1,5 @@
 // Preferencias de la PWA que son del usuario y no se pueden reconstruir: conversaciones fijadas y pospuestas, remitentes de
-// los que se muestran siempre las imágenes, lo aprendido de cada servidor al enviar, los botones de twb y su dirección, y si se buscan las
+// los que se muestran siempre las imágenes (o si se muestran las de todos), lo aprendido de cada servidor al enviar, los botones de twb y su dirección, y si se buscan las
 // imágenes de los remitentes. En <data>/preferencias.json (entra en la copia de seguridad).
 
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -17,6 +17,7 @@ interface Data {
   snoozes: Snooze[];
   remoteImages: string[];
   blockedRemoteImages: string[];
+  allRemoteImages: boolean;
   trustedSenders: string[];
   junkSenders: string[];
   sentCopy: Record<string, SentCopy>;
@@ -39,6 +40,7 @@ export class Prefs {
       snoozes: raw.snoozes ?? [],
       remoteImages: raw.remoteImages ?? [],
       blockedRemoteImages: raw.blockedRemoteImages ?? [],
+      allRemoteImages: raw.allRemoteImages ?? false,
       trustedSenders: raw.trustedSenders ?? [],
       junkSenders: raw.junkSenders ?? [],
       sentCopy: raw.sentCopy ?? {},
@@ -81,13 +83,25 @@ export class Prefs {
     return [...this.data.blockedRemoteImages];
   }
 
+  /** Si se muestran siempre las imágenes de fuera de todos los correos. Las reglas y excepciones se conservan. */
+  allRemoteImages(): boolean {
+    return this.data.allRemoteImages;
+  }
+
+  setAllRemoteImages(on: boolean): void {
+    this.data.allRemoteImages = on;
+    this.save();
+  }
+
   /**
-   * Estado de imágenes remotas de una dirección. Prioridad:
+   * Estado de imágenes remotas de una dirección. Si se permiten todas (allRemoteImages), no cuenta ninguna regla, tampoco
+   * las excepciones, y «rule» es null. Si no, prioridad:
    *   1. Excepción bloqueada exacta (blockedRemoteImages)
    *   2. Dirección exacta permitida (remoteImages)
    *   3. Dominio permitido «*@dominio» (remoteImages)
    */
   remoteStatusFor(address: string | undefined): { allowed: boolean; rule: string | null; blocked: boolean } {
+    if (this.data.allRemoteImages) return { allowed: true, rule: null, blocked: false };
     if (!address) return { allowed: false, rule: null, blocked: false };
     const addr = address.trim().toLowerCase();
     if (this.data.blockedRemoteImages.includes(addr)) return { allowed: false, rule: addr, blocked: true };

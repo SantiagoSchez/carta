@@ -359,11 +359,21 @@ describe("imágenes de fuera (dirección exacta y dominio)", () => {
 
     const add = await api("/api/remote-images", { method: "PUT", token: ADMIN, body: JSON.stringify({ address: "*@universidad.example", allowed: true }) });
     expect(add.status).toBe(200);
-    expect(await add.json()).toEqual({ addresses: ["*@universidad.example"], blocked: [] });
+    expect(await add.json()).toEqual({ addresses: ["*@universidad.example"], blocked: [], all: false });
 
     const block = await api("/api/remote-images", { method: "PUT", token: ADMIN, body: JSON.stringify({ address: "boletin@universidad.example", blocked: true }) });
     expect(block.status).toBe(200);
-    expect(await block.json()).toEqual({ addresses: ["*@universidad.example"], blocked: ["boletin@universidad.example"] });
+    expect(await block.json()).toEqual({ addresses: ["*@universidad.example"], blocked: ["boletin@universidad.example"], all: false });
+
+    // Permitidas las de todos, no cuentan las reglas ni las excepciones, que se conservan
+    const all = await api("/api/remote-images", { method: "PUT", token: ADMIN, body: JSON.stringify({ all: true }) });
+    expect(await all.json()).toEqual({ addresses: ["*@universidad.example"], blocked: ["boletin@universidad.example"], all: true });
+    expect(new Prefs(dir).allRemoteImages()).toBe(true);
+    for (const from of ["boletin@universidad.example", "nadie@otro.example", undefined]) expect(ctx.prefs.remoteStatusFor(from)).toEqual({ allowed: true, rule: null, blocked: false });
+    expect((await api("/api/remote-images", { method: "PUT", token: ADMIN, body: JSON.stringify({ all: "sí" }) })).status).toBe(400);
+    await api("/api/remote-images", { method: "PUT", token: ADMIN, body: JSON.stringify({ all: false }) });
+    expect(ctx.prefs.remoteStatusFor("boletin@universidad.example").blocked).toBe(true);
+    expect(ctx.prefs.allowsRemote("nadie@otro.example")).toBe(false);
 
     // Las excepciones bloqueadas requieren dirección exacta, no comodín
     const badBlock = await api("/api/remote-images", { method: "PUT", token: ADMIN, body: JSON.stringify({ address: "*@universidad.example", blocked: true }) });

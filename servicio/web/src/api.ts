@@ -69,9 +69,9 @@ export interface FullMessage extends MessageSummary {
   html: string | null;
   attachments: PartRef[];
   inline: PartRef[];
-  /** El remitente (o su dominio) está en la lista de los que enseñan siempre sus imágenes. */
+  /** Se muestran siempre sus imágenes: por una regla para el remitente o su dominio, o porque se permiten las de todos. */
   remoteImages: boolean;
-  /** Regla que lo permite («ana@universidad.example» o «*@universidad.example»), o null. */
+  /** Regla que lo permite («ana@universidad.example» o «*@universidad.example»); null si no hay, o si se permiten las de todos. */
   remoteImagesRule: string | null;
   /** Dirección bloqueada explícitamente como excepción a una regla de dominio. */
   remoteImagesBlocked?: boolean;

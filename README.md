@@ -66,7 +66,7 @@
 - **Búsqueda instantánea** sobre la copia local, con `de:`, `para:`, `asunto:` y `tiene:adjuntos`.
 - **Al momento**: el servidor vigila cada bandeja de entrada y la lista se refresca sola, sin recargar.
 - **La cara de quien te escribe** (opcional): su foto de Gravatar o el logotipo de su dominio en lugar de las iniciales. Desactivado de fábrica, porque [consulta a terceros](#seguridad).
-- **Imágenes de fuera bloqueadas** hasta que las pides: una vez, siempre para ese remitente o para todo su dominio.
+- **Imágenes de fuera bloqueadas** hasta que las pides: una vez, siempre para ese remitente o para todo su dominio. Si lo prefieres, en Ajustes › Privacidad se muestran siempre las de todos los correos.
 - **Carpetas**: mueve conversaciones entre ellas, crea las que te falten, borra las que te sobren y mira de un vistazo cuántos correos hay sin leer, o en total, en cada una.
 - **Todo el historial a mano**: Carta guarda los últimos 90 días y, al final de cada lista, trae más antiguos del servidor cuando se los pides.
 - **Posponer**: una conversación sale de la bandeja y vuelve arriba y sin leer a la hora que elijas, o antes si te responden. Al leerla, va a su sitio por su fecha.

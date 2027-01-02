@@ -4,6 +4,10 @@ De la versión más reciente a la más antigua. Las versiones siguen [SemVer](ht
 
 ## Sin publicar
 
+### Añadido
+
+- Mostrar siempre las imágenes de todos los correos, sin pedirlas una a una. Está desactivado: se activa en Ajustes › Privacidad. Con ello, cualquier remitente puede saber si has abierto su correo.
+
 ### Corregido
 
 - En algunos correos con tablas, como los recibos, los importes salían en vertical, con una cifra por línea. Ahora se leen seguidos, también al imprimir y en el correo citado al responder.

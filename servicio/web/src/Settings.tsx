@@ -971,9 +971,48 @@ function SenderImagesSetting({ enabled, onChanged }: { enabled: boolean; onChang
   );
 }
 
+/** Las imágenes de fuera de todos los correos, sin mirar reglas ni excepciones, que se conservan. */
+function AllRemoteImagesSetting({ enabled, onSaved }: { enabled: boolean; onSaved: (r: RemoteImages) => void }) {
+  const [on, setOn] = useState(enabled);
+  const action = useAction();
+  useEffect(() => setOn(enabled), [enabled]);
+  const toggle = (next: boolean) => {
+    setOn(next);
+    void action.run(async () => {
+      try {
+        onSaved(await api<RemoteImages>("/api/remote-images", { method: "PUT", body: { all: next } }));
+      } catch (e) {
+        setOn(!next);
+        throw e;
+      }
+    });
+  };
+  return (
+    <div className="stack small">
+      <h2>Imágenes de fuera</h2>
+      <label className="twb-check">
+        <input type="checkbox" checked={on} disabled={action.busy} onChange={(e) => toggle(e.target.checked)} />
+        <span>Mostrar siempre las imágenes de todos los correos</span>
+      </label>
+      <p className="muted">
+        Cualquier remitente podrá saber si has abierto su correo, cuándo y desde qué dirección IP, también en los de Correo no deseado. Las direcciones permitidas y las excepciones bloqueadas no se
+        aplican mientras esté activado, pero se guardan por si lo desactivas. Vale para todos los dispositivos.
+      </p>
+      <Feedback message={action.message} />
+    </div>
+  );
+}
+
+interface RemoteImages {
+  addresses: string[];
+  blocked: string[];
+  all: boolean;
+}
+
 function PrivacyTab({ mailboxes, onChanged }: { mailboxes: Mailboxes | null; onChanged: () => void }) {
   const [addresses, setAddresses] = useState<string[] | null>(null);
   const [blocked, setBlocked] = useState<string[]>([]);
+  const [allImages, setAllImages] = useState<boolean | null>(null);
   const [trusted, setTrusted] = useState<string[]>([]);
   const [junk, setJunk] = useState<string[]>([]);
   const [rule, setRule] = useState("");
@@ -984,22 +1023,23 @@ function PrivacyTab({ mailboxes, onChanged }: { mailboxes: Mailboxes | null; onC
   const blockAction = useAction();
   const trustedAction = useAction();
   const junkAction = useAction();
-  const apply = (r: { addresses: string[]; blocked?: string[] }) => {
+  const apply = (r: RemoteImages) => {
     setAddresses(r.addresses);
-    setBlocked(r.blocked ?? []);
+    setBlocked(r.blocked);
+    setAllImages(r.all);
   };
   const applySpam = (r: { trusted: string[]; junk: string[] }) => {
     setTrusted(r.trusted);
     setJunk(r.junk);
   };
   useEffect(() => {
-    api<{ addresses: string[]; blocked?: string[] }>("/api/remote-images").then(apply);
+    api<RemoteImages>("/api/remote-images").then(apply);
     api<{ trusted: string[]; junk: string[] }>("/api/spam-rules").then(applySpam);
   }, []);
   const addAllowed = (e: FormEvent) => {
     e.preventDefault();
     void allowAction.run(async () => {
-      apply(await api<{ addresses: string[]; blocked: string[] }>("/api/remote-images", { method: "PUT", body: { address: rule.trim(), allowed: true } }));
+      apply(await api<RemoteImages>("/api/remote-images", { method: "PUT", body: { address: rule.trim(), allowed: true } }));
       setRule("");
       return "Regla añadida.";
     });
@@ -1007,7 +1047,7 @@ function PrivacyTab({ mailboxes, onChanged }: { mailboxes: Mailboxes | null; onC
   const addBlocked = (e: FormEvent) => {
     e.preventDefault();
     void blockAction.run(async () => {
-      apply(await api<{ addresses: string[]; blocked: string[] }>("/api/remote-images", { method: "PUT", body: { address: blockAddr.trim(), blocked: true } }));
+      apply(await api<RemoteImages>("/api/remote-images", { method: "PUT", body: { address: blockAddr.trim(), blocked: true } }));
       setBlockAddr("");
       return "Excepción bloqueada añadida.";
     });
@@ -1031,6 +1071,8 @@ function PrivacyTab({ mailboxes, onChanged }: { mailboxes: Mailboxes | null; onC
   return (
     <div className="stack">
       {mailboxes && <SenderImagesSetting enabled={mailboxes.senderImages} onChanged={onChanged} />}
+
+      {allImages !== null && <AllRemoteImagesSetting enabled={allImages} onSaved={apply} />}
 
       <div className="stack small">
         <h2>Remitentes deseados</h2>
@@ -1108,81 +1150,85 @@ function PrivacyTab({ mailboxes, onChanged }: { mailboxes: Mailboxes | null; onC
         </ul>
       </div>
 
-      <div className="stack small">
-        <h2>Imágenes de fuera permitidas</h2>
-        <p className="muted">
-          Se bloquean para que el remitente no sepa si has abierto el correo. De estas direcciones o dominios (como <code>universidad.example</code>) se muestran siempre automáticamente.
-        </p>
-        <form className="row wrap" onSubmit={addAllowed}>
-          <input
-            type="text"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="Dirección (ana@universidad.example) o dominio (universidad.example)"
-            aria-label="Dirección o dominio permitido"
-            value={rule}
-            onChange={(e) => setRule(e.target.value)}
-          />
-          <button type="submit" className="secondary" disabled={allowAction.busy || !rule.trim()}>
-            Añadir
-          </button>
-        </form>
-        <Feedback message={allowAction.message} />
-        {addresses?.length === 0 && <p className="muted">Aún no hay ninguno.</p>}
-        <ul className="plain-list">
-          {addresses?.map((a) => (
-            <li key={a}>
-              <span>{a.startsWith("*@") ? a.slice(2) : a}</span>
-              <button
-                className="ghost danger"
-                onClick={async () => {
-                  apply(await api<{ addresses: string[]; blocked: string[] }>("/api/remote-images", { method: "PUT", body: { address: a, allowed: false } }));
-                }}
-              >
-                Bloquearlas otra vez
+      {allImages === false && (
+        <>
+          <div className="stack small">
+            <h2>Imágenes de fuera permitidas</h2>
+            <p className="muted">
+              Se bloquean para que el remitente no sepa si has abierto el correo. De estas direcciones o dominios (como <code>universidad.example</code>) se muestran siempre automáticamente.
+            </p>
+            <form className="row wrap" onSubmit={addAllowed}>
+              <input
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Dirección (ana@universidad.example) o dominio (universidad.example)"
+                aria-label="Dirección o dominio permitido"
+                value={rule}
+                onChange={(e) => setRule(e.target.value)}
+              />
+              <button type="submit" className="secondary" disabled={allowAction.busy || !rule.trim()}>
+                Añadir
               </button>
-            </li>
-          ))}
-        </ul>
-      </div>
+            </form>
+            <Feedback message={allowAction.message} />
+            {addresses?.length === 0 && <p className="muted">Aún no hay ninguno.</p>}
+            <ul className="plain-list">
+              {addresses?.map((a) => (
+                <li key={a}>
+                  <span>{a.startsWith("*@") ? a.slice(2) : a}</span>
+                  <button
+                    className="ghost danger"
+                    onClick={async () => {
+                      apply(await api<RemoteImages>("/api/remote-images", { method: "PUT", body: { address: a, allowed: false } }));
+                    }}
+                  >
+                    Bloquearlas otra vez
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
 
-      <div className="stack small">
-        <h2>Excepciones bloqueadas</h2>
-        <p className="muted">
-          Direcciones exactas cuyas imágenes siguen bloqueadas aunque su dominio esté permitido arriba (tienen prioridad sobre el dominio).
-        </p>
-        <form className="row wrap" onSubmit={addBlocked}>
-          <input
-            type="email"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="Dirección exacta (p. ej. boletin@universidad.example)"
-            aria-label="Dirección exacta bloqueada"
-            value={blockAddr}
-            onChange={(e) => setBlockAddr(e.target.value)}
-          />
-          <button type="submit" className="secondary" disabled={blockAction.busy || !blockAddr.trim()}>
-            Bloquear
-          </button>
-        </form>
-        <Feedback message={blockAction.message} />
-        {blocked.length === 0 && <p className="muted">No hay excepciones bloqueadas.</p>}
-        <ul className="plain-list">
-          {blocked.map((a) => (
-            <li key={a}>
-              <span>{a}</span>
-              <button
-                className="ghost"
-                onClick={async () => {
-                  apply(await api<{ addresses: string[]; blocked: string[] }>("/api/remote-images", { method: "PUT", body: { address: a, blocked: false } }));
-                }}
-              >
-                Quitar excepción
+          <div className="stack small">
+            <h2>Excepciones bloqueadas</h2>
+            <p className="muted">
+              Direcciones exactas cuyas imágenes siguen bloqueadas aunque su dominio esté permitido arriba (tienen prioridad sobre el dominio).
+            </p>
+            <form className="row wrap" onSubmit={addBlocked}>
+              <input
+                type="email"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Dirección exacta (p. ej. boletin@universidad.example)"
+                aria-label="Dirección exacta bloqueada"
+                value={blockAddr}
+                onChange={(e) => setBlockAddr(e.target.value)}
+              />
+              <button type="submit" className="secondary" disabled={blockAction.busy || !blockAddr.trim()}>
+                Bloquear
               </button>
-            </li>
-          ))}
-        </ul>
-      </div>
+            </form>
+            <Feedback message={blockAction.message} />
+            {blocked.length === 0 && <p className="muted">No hay excepciones bloqueadas.</p>}
+            <ul className="plain-list">
+              {blocked.map((a) => (
+                <li key={a}>
+                  <span>{a}</span>
+                  <button
+                    className="ghost"
+                    onClick={async () => {
+                      apply(await api<RemoteImages>("/api/remote-images", { method: "PUT", body: { address: a, blocked: false } }));
+                    }}
+                  >
+                    Quitar excepción
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </>
+      )}
     </div>
   );
 }

@@ -29,7 +29,7 @@
 //   GET    /api/messages/:id/parts/:part     un adjunto o una imagen incrustada, del servidor (?download=1 para bajarlo)
 //   GET    /api/messages/:id/eml             el correo original en formato .eml (RFC 5322), del servidor
 //   GET    /api/remote-images                remitentes de los que se muestran siempre las imágenes
-//   PUT    /api/remote-images                {address, allowed}
+//   PUT    /api/remote-images                {address, allowed|blocked}, o {all} para mostrar siempre las de todos los correos
 //   GET    /api/spam-rules                   remitentes/dominios deseados y no deseados
 //   PUT    /api/spam-rules                   {address, kind: trusted|junk|none}
 //   GET    /api/sync, POST /api/sync         estado de la sincronización, y pedir una vuelta ya
@@ -925,17 +925,20 @@ export async function handlePwa(ctx: PwaContext, req: IncomingMessage, res: Serv
   }
   if (resource === "remote-images" && !id) {
     if (method === "PUT") {
-      const body = (await readJson(req, 10_000)) as { address?: unknown; allowed?: unknown; blocked?: unknown } | undefined;
+      const body = (await readJson(req, 10_000)) as { address?: unknown; allowed?: unknown; blocked?: unknown; all?: unknown } | undefined;
       try {
-        const addr = field(body, "address");
-        if (typeof body?.blocked === "boolean") ctx.prefs.setBlockedRemoteImages(addr, body.blocked);
-        else ctx.prefs.setRemoteImages(addr, boolField(body, "allowed"));
+        if (body?.all !== undefined) ctx.prefs.setAllRemoteImages(boolField(body, "all"));
+        else {
+          const addr = field(body, "address");
+          if (typeof body?.blocked === "boolean") ctx.prefs.setBlockedRemoteImages(addr, body.blocked);
+          else ctx.prefs.setRemoteImages(addr, boolField(body, "allowed"));
+        }
       } catch (err) {
         if (err instanceof HttpError) throw err;
         throw new HttpError(400, (err as Error).message);
       }
     } else if (method !== "GET") return false;
-    return ok({ addresses: ctx.prefs.remoteImages(), blocked: ctx.prefs.blockedRemoteImages() });
+    return ok({ addresses: ctx.prefs.remoteImages(), blocked: ctx.prefs.blockedRemoteImages(), all: ctx.prefs.allRemoteImages() });
   }
   if (resource === "avatars") {
     if (!id && method === "PUT") {
