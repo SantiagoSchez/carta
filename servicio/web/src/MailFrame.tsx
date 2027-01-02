@@ -15,6 +15,36 @@ export interface Prepared {
 
 const REMOTE = /^\s*(https?:)?\/\//i;
 
+/** Desde cuántos caracteres seguidos una palabra (una URL, un identificador) puede partirse para no ensanchar su tabla. */
+const LONG_WORD = /\S{30,}/g;
+
+/**
+ * Deja partir las palabras muy largas por cualquier sitio, y solo esas. Con overflow-wrap:anywhere en todo el correo,
+ * el ancho mínimo de cada celda es el de una letra, y las tablas estrechan los importes hasta dejarlos en vertical.
+ */
+function breakLongWords(root: HTMLElement): void {
+  const doc = root.ownerDocument;
+  const walk = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const texts: Text[] = [];
+  while (walk.nextNode()) {
+    const t = walk.currentNode as Text;
+    if (t.data.search(LONG_WORD) >= 0 && !t.parentElement?.closest("style, title, textarea, select, svg, math")) texts.push(t);
+  }
+  for (const t of texts) {
+    const parts = doc.createDocumentFragment();
+    let end = 0;
+    for (const m of t.data.matchAll(LONG_WORD)) {
+      const span = doc.createElement("span");
+      span.style.overflowWrap = "anywhere";
+      span.textContent = m[0];
+      parts.append(t.data.slice(end, m.index), span);
+      end = m.index + m[0].length;
+    }
+    parts.append(t.data.slice(end));
+    t.replaceWith(parts);
+  }
+}
+
 export function prepareHtml(source: string, opts: { showRemote: boolean; inline?: PartRef[]; partUrl?: (part: string) => string }): Prepared {
   const doc = new DOMParser().parseFromString(source, "text/html");
   doc.querySelectorAll("script, noscript, meta, base, link[rel~=preload], link[rel~=prefetch], iframe, frame, frameset, object, embed, applet").forEach((e) => e.remove());
@@ -55,12 +85,13 @@ export function prepareHtml(source: string, opts: { showRemote: boolean; inline?
   const style = doc.createElement("style");
   // La altura la pone la página (el iframe crece con el contenido): sin scroll vertical propio, aunque el correo
   // fije html o body al 100 %. Lo ancho que no quepa sí se desplaza en horizontal.
-  style.textContent = `html{color-scheme:light;height:auto!important;min-height:0!important;overflow-y:hidden!important;overflow-x:auto;scrollbar-width:thin;scrollbar-color:#c3c7cd transparent}body{margin:0!important;padding:16px 20px;height:auto!important;min-height:0!important;overflow:visible!important;color:#1b1b1b;font:15px/1.5 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;overflow-wrap:anywhere}#__correo{display:flow-root}img{max-width:100%;height:auto}pre{white-space:pre-wrap}blockquote{margin-left:.5em;padding-left:.75em;border-left:2px solid #ccc}`;
+  style.textContent = `html{color-scheme:light;height:auto!important;min-height:0!important;overflow-y:hidden!important;overflow-x:auto;scrollbar-width:thin;scrollbar-color:#c3c7cd transparent}body{margin:0!important;padding:16px 20px;height:auto!important;min-height:0!important;overflow:visible!important;color:#1b1b1b;font:15px/1.5 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;overflow-wrap:break-word}#__correo{display:flow-root}img{max-width:100%;height:auto}pre{white-space:pre-wrap}blockquote{margin-left:.5em;padding-left:.75em;border-left:2px solid #ccc}`;
   head.prepend(meta, charset, base, style);
   const wrap = doc.createElement("div");
   wrap.id = "__correo";
   while (doc.body.firstChild) wrap.appendChild(doc.body.firstChild);
   doc.body.appendChild(wrap);
+  breakLongWords(wrap);
   // El margen con los bordes, en la propia etiqueta: muchos correos lo ponen a cero, a menudo con !important.
   doc.body.style.setProperty("padding", "16px clamp(16px, 4vw, 20px)", "important");
   doc.body.style.setProperty("box-sizing", "border-box", "important");

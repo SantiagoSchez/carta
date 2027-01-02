@@ -4,6 +4,10 @@ De la versión más reciente a la más antigua. Las versiones siguen [SemVer](ht
 
 ## Sin publicar
 
+### Corregido
+
+- En algunos correos con tablas, como los recibos, los importes salían en vertical, con una cifra por línea. Ahora se leen seguidos, también al imprimir y en el correo citado al responder.
+
 ## 1.5.0 - 2026-12-31
 
 ### Añadido

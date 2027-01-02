@@ -38,7 +38,7 @@ function stripRemote(doc: Document): void {
 }
 
 // El cuerpo, como en la lectura, pero sin las reglas que solo sirven para medir el iframe.
-const BODY_CSS = `:host{display:block;color:#1b1b1b;font:11pt/1.45 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;overflow-wrap:anywhere}img{max-width:100%;height:auto}pre{white-space:pre-wrap}blockquote{margin-left:.5em;padding-left:.75em;border-left:2px solid #ccc}a{color:inherit}`;
+const BODY_CSS = `:host{display:block;color:#1b1b1b;font:11pt/1.45 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;overflow-wrap:break-word}img{max-width:100%;height:auto}pre{white-space:pre-wrap}blockquote{margin-left:.5em;padding-left:.75em;border-left:2px solid #ccc}a{color:inherit}`;
 
 const PAGE_CSS = `@page{margin:16mm 14mm}html{color-scheme:light}body{margin:0;color:#1b1b1b;font:11pt/1.45 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif}h1{font-size:16pt;margin:0 0 10pt}article{break-inside:auto}article+article{margin-top:14pt;padding-top:12pt;border-top:1px solid #999}.head{margin:0 0 10pt;font-size:10pt}.head div{margin:1pt 0}.head b{display:inline-block;min-width:4.5em}.plain{white-space:pre-wrap;overflow-wrap:anywhere}`;
 
