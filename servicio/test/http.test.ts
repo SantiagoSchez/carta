@@ -370,6 +370,24 @@ describe("imágenes de fuera (dirección exacta y dominio)", () => {
     expect(await all.json()).toEqual({ addresses: ["*@universidad.example"], blocked: ["boletin@universidad.example"], all: true });
     expect(new Prefs(dir).allRemoteImages()).toBe(true);
     for (const from of ["boletin@universidad.example", "nadie@otro.example", undefined]) expect(ctx.prefs.remoteStatusFor(from)).toEqual({ allowed: true, rule: null, blocked: false });
+    // En Correo no deseado siguen bloqueadas, salvo las de una regla
+    expect(ctx.prefs.remoteStatusFor("nadie@otro.example", true)).toEqual({ allowed: false, rule: null, blocked: false });
+    expect(ctx.prefs.remoteStatusFor("rector@universidad.example", true)).toEqual({ allowed: true, rule: "*@universidad.example", blocked: false });
+    const before = ctx.settings;
+    ctx.settings = { ...before, accounts: [{ id: "imagenes", address: "alex@estudio.example" }] } as unknown as typeof before;
+    for (const [path, specialUse, uid] of [["Entrada", "\\Inbox", 901], ["Spam", "\\Junk", 902]] as const) {
+      ctx.store.setFolder({ account: "imagenes", path, specialUse, uidValidity: "1", lastSync: 1 });
+      ctx.store.insert([
+        {
+          account: "imagenes", folder: path, uidValidity: "1", uid, messageId: `<${uid}@otro.example>`, inReplyTo: null, references: null, date: Date.now(), from: { name: "", address: "nadie@otro.example" }, to: [], cc: [],
+          subject: path, seen: true, flagged: false, answered: false, draft: false, labels: [], size: 1, snippet: "", bodyText: "", bodyHtml: "<p>x</p>", attachments: [], inline: [],
+        },
+      ]);
+      const id = encodeId({ account: "imagenes", folder: path, uidValidity: "1", uid });
+      const res = (await (await api(`/api/messages/${encodeURIComponent(id)}`, { token: ADMIN })).json()) as { conversation: { remoteImages: boolean }[] };
+      expect(res.conversation.map((m) => m.remoteImages), path).toEqual([path === "Entrada"]);
+    }
+    ctx.settings = before;
     expect((await api("/api/remote-images", { method: "PUT", token: ADMIN, body: JSON.stringify({ all: "sí" }) })).status).toBe(400);
     await api("/api/remote-images", { method: "PUT", token: ADMIN, body: JSON.stringify({ all: false }) });
     expect(ctx.prefs.remoteStatusFor("boletin@universidad.example").blocked).toBe(true);

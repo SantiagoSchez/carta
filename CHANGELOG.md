@@ -6,7 +6,7 @@ De la versión más reciente a la más antigua. Las versiones siguen [SemVer](ht
 
 ### Añadido
 
-- Mostrar siempre las imágenes de todos los correos, sin pedirlas una a una. Está desactivado: se activa en Ajustes › Privacidad. Con ello, cualquier remitente puede saber si has abierto su correo.
+- Mostrar siempre las imágenes de todos los correos, sin pedirlas una a una, salvo en Correo no deseado. Está desactivado: se activa en Ajustes › Privacidad. Con ello, cualquier remitente puede saber si has abierto su correo.
 
 ### Corregido
 

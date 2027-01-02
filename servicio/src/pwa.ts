@@ -29,7 +29,7 @@
 //   GET    /api/messages/:id/parts/:part     un adjunto o una imagen incrustada, del servidor (?download=1 para bajarlo)
 //   GET    /api/messages/:id/eml             el correo original en formato .eml (RFC 5322), del servidor
 //   GET    /api/remote-images                remitentes de los que se muestran siempre las imágenes
-//   PUT    /api/remote-images                {address, allowed|blocked}, o {all} para mostrar siempre las de todos los correos
+//   PUT    /api/remote-images                {address, allowed|blocked}, o {all} para mostrar siempre las de todos, menos en Correo no deseado
 //   GET    /api/spam-rules                   remitentes/dominios deseados y no deseados
 //   PUT    /api/spam-rules                   {address, kind: trusted|junk|none}
 //   GET    /api/sync, POST /api/sync         estado de la sincronización, y pedir una vuelta ya
@@ -133,8 +133,9 @@ function stored(ctx: PwaContext, id: string): { ref: MessageRef; msg: StoredMess
 }
 
 function full(ctx: PwaContext, msg: StoredMessage) {
-  const remote = ctx.prefs.remoteStatusFor(msg.from?.address);
-  const draft = msg.draft || msg.labels.includes("\\Draft") || ctx.store.folder(msg.account, msg.folder)?.specialUse === "\\Drafts";
+  const special = ctx.store.folder(msg.account, msg.folder)?.specialUse;
+  const remote = ctx.prefs.remoteStatusFor(msg.from?.address, special === "\\Junk");
+  const draft = msg.draft || msg.labels.includes("\\Draft") || special === "\\Drafts";
   return {
     ...summary(msg),
     draft,

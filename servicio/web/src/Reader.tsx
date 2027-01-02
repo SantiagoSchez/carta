@@ -658,7 +658,10 @@ export function Reader({ route, go, accounts, version, change, remove, reload, o
                     cur
                       ? {
                           ...cur,
-                          conversation: cur.conversation.map((x) => ({ ...x, ...evalFor(x.from?.address) })),
+                          conversation: cur.conversation.map((x) =>
+                            // Permitidas sin regla: se muestran las de todos, y una regla no lo cambia.
+                            x.remoteImages && !x.remoteImagesRule ? x : { ...x, ...evalFor(x.from?.address) },
+                          ),
                         }
                       : cur,
                   );

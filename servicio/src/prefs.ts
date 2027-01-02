@@ -83,7 +83,7 @@ export class Prefs {
     return [...this.data.blockedRemoteImages];
   }
 
-  /** Si se muestran siempre las imágenes de fuera de todos los correos. Las reglas y excepciones se conservan. */
+  /** Si se muestran siempre las imágenes de fuera de todos los correos, salvo los de Correo no deseado. Las reglas y excepciones se conservan. */
   allRemoteImages(): boolean {
     return this.data.allRemoteImages;
   }
@@ -94,14 +94,14 @@ export class Prefs {
   }
 
   /**
-   * Estado de imágenes remotas de una dirección. Si se permiten todas (allRemoteImages), no cuenta ninguna regla, tampoco
-   * las excepciones, y «rule» es null. Si no, prioridad:
+   * Estado de imágenes remotas de una dirección. Si se permiten todas (allRemoteImages) y el correo no está en Correo no
+   * deseado (inJunk), no cuenta ninguna regla, tampoco las excepciones, y «rule» es null. Si no, prioridad:
    *   1. Excepción bloqueada exacta (blockedRemoteImages)
    *   2. Dirección exacta permitida (remoteImages)
    *   3. Dominio permitido «*@dominio» (remoteImages)
    */
-  remoteStatusFor(address: string | undefined): { allowed: boolean; rule: string | null; blocked: boolean } {
-    if (this.data.allRemoteImages) return { allowed: true, rule: null, blocked: false };
+  remoteStatusFor(address: string | undefined, inJunk = false): { allowed: boolean; rule: string | null; blocked: boolean } {
+    if (this.data.allRemoteImages && !inJunk) return { allowed: true, rule: null, blocked: false };
     if (!address) return { allowed: false, rule: null, blocked: false };
     const addr = address.trim().toLowerCase();
     if (this.data.blockedRemoteImages.includes(addr)) return { allowed: false, rule: addr, blocked: true };
